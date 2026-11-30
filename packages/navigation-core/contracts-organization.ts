@@ -156,6 +156,32 @@ export const organizationWorkflowActionSchema = z
     contentHash: hash,
   })
   .strict();
+// One observation per consented, supervised attempt. No participant, page or goal fields.
+export const pilotObservationSchema = z
+  .object({
+    attemptId: z.string().uuid(),
+    revision: serviceRevisionSchema,
+    engagement: z.enum(["unseen", "viewed", "followed"]),
+    outcome: z.enum([
+      "unverified",
+      "abandoned",
+      "destination-record",
+      "destination-state",
+    ]),
+    staleTargetRejected: z.boolean(),
+  })
+  .strict();
+const count = z.number().int().nonnegative();
+export const pilotCountsSchema = z
+  .object({
+    attempts: count,
+    viewed: count,
+    followed: count,
+    verified: count,
+    abandoned: count,
+    stale: count,
+  })
+  .strict();
 export const organizationPublicationHistorySchema = z
   .object({
     revisions: z
@@ -164,6 +190,7 @@ export const organizationPublicationHistorySchema = z
           .object({
             revision: serviceRevisionSchema,
             publishedAt: z.string().datetime(),
+            evidence: pilotCountsSchema,
           })
           .strict(),
       )

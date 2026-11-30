@@ -1,6 +1,9 @@
 import { z } from "zod";
 import { api, type Tabs } from "../platform/api";
-import { serviceAuthorizedRequest } from "../platform/service-auth";
+import {
+  serviceAccountConnection,
+  serviceAuthorizedRequest,
+} from "../platform/service-auth";
 import { hostPermissionPattern } from "../platform/host-permissions";
 import { observePinnedPage } from "./frame-coordinator";
 import type { PinnedSession } from "../../../../packages/route-registry/session";
@@ -37,6 +40,9 @@ export async function publishedGuideCommand(
   if (!session?.origin || !session.documentId)
     throw Error("No active document.");
   const { origin } = session;
+  const account = await serviceAccountConnection();
+  if (account?.account.id !== command.accountId)
+    throw Error("The account changed.");
   const current = () =>
     owner.session === session &&
     owner.goalGeneration === generation &&
@@ -47,7 +53,10 @@ export async function publishedGuideCommand(
     session.view?.status === "running";
   const check = async () => {
     const tab = await owner.activeTab();
+    const connection = await serviceAccountConnection();
     if (
+      connection?.origin !== account.origin ||
+      connection.account.id !== command.accountId ||
       tab.id !== session.tabId ||
       !tab.url ||
       new URL(tab.url).origin !== origin ||

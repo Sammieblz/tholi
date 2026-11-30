@@ -17,6 +17,7 @@ import { AccountCreditsPage } from "./AccountCreditsPage";
 import { AccountPlansPage } from "./AccountPlansPage";
 import { AccountSecurityPage } from "./AccountSecurityPage";
 import { AccountProvidersPage } from "./AccountProvidersPage";
+import { OrganizationPage } from "./OrganizationPage";
 import "./account.css";
 
 /** The account boundary supplies identity; private page state has one scoped lifetime. */
@@ -152,7 +153,9 @@ function Workspace({
         </ul>
       </nav>
       <div className="account-content">
-        {selected === "/account/data" ? (
+        {selected === "/account/team" ? (
+          <OrganizationPage />
+        ) : selected === "/account/data" ? (
           <SavedDataPage />
         ) : selected === "/account/credits" ? (
           <AccountCreditsPage summary={summary} />

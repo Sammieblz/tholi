@@ -24,7 +24,7 @@ services:
     stop_grace_period: 10s
   public-doc-fetcher:
     image: ${COMPOSE_PROJECT_NAME:-tholi-local}-api:dev
-    command: [node, apps/api/dist/adapters/public-documentation-fetcher.js]
+    command: [node, apps/api/dist/public-documentation-fetcher.js]
     user: "1000:1000"
     environment: { NODE_ENV: production, NODE_OPTIONS: --max-old-space-size=128 }
     networks: [public-crawl-internal, public-crawl-egress]

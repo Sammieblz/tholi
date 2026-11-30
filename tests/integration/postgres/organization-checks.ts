@@ -147,6 +147,43 @@ export async function runOrganizationChecks(
       );
       assert.equal(audit.rows[0].count, 5);
       const history = await service.history(owner, workspaceId, id, context);
+      assert.equal(history.revisions[0].evidence.attempts, 0);
+      const observation = {
+        attemptId: randomUUID(),
+        revision: published.revision,
+        engagement: "viewed",
+        outcome: "unverified",
+        staleTargetRejected: true,
+      };
+      const observe = (actor: typeof owner, value: typeof observation) =>
+        service.recordObservation(actor, workspaceId, id, value, context);
+      await assert.rejects(() => observe(author, observation));
+      await assert.rejects(() => observe(outsider, observation));
+      await assert.rejects(() =>
+        observe(owner, { ...observation, revision: "1" }),
+      );
+      await Promise.all([
+        observe(owner, observation),
+        observe(owner, observation),
+      ]);
+      await assert.rejects(() =>
+        observe(owner, { ...observation, outcome: "destination-record" }),
+      );
+      const report = await observe(owner, {
+        ...observation,
+        attemptId: randomUUID(),
+        engagement: "followed",
+        outcome: "destination-record",
+        staleTargetRejected: false,
+      });
+      assert.deepEqual(report.revisions[0].evidence, {
+        attempts: 2,
+        viewed: 2,
+        followed: 1,
+        verified: 1,
+        abandoned: 0,
+        stale: 1,
+      });
       assert.deepEqual(
         history.revisions.map((entry) => entry.revision),
         [published.revision],

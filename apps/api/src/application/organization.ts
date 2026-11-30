@@ -8,6 +8,7 @@ import {
   organizationWorkflowSchema,
   organizationWorkflowPageSchema,
   organizationPublicationHistorySchema,
+  pilotObservationSchema,
   publishedGuideQuerySchema,
   publishedGuideListSchema,
   publishedGuideStepSchema,
@@ -42,6 +43,10 @@ export interface OrganizationTransaction extends AuthorizationContextReader {
   ): Promise<T>;
 }
 export interface OrganizationStore {
+  recordObservation(
+    id: string,
+    input: z.infer<typeof pilotObservationSchema>,
+  ): Promise<void>;
   policy(): Promise<z.infer<typeof organizationPolicyRecordSchema>>;
   setPolicy(
     input: z.infer<typeof organizationPolicyInputSchema>,
@@ -243,6 +248,28 @@ export class OrganizationService {
       context,
       async (store) =>
         organizationPublicationHistorySchema.parse(await store.history(id)),
+    );
+  }
+  recordObservation(
+    principal: Principal,
+    workspaceId: string,
+    id: string,
+    raw: unknown,
+    context: ServiceRequestContext,
+  ) {
+    z.string().uuid().parse(id);
+    const observation = pilotObservationSchema.parse(raw);
+    return this.run(
+      principal,
+      workspaceId,
+      "organization.publish",
+      context,
+      async (store) => {
+        await store.recordObservation(id, observation);
+        return organizationPublicationHistorySchema.parse(
+          await store.history(id),
+        );
+      },
     );
   }
   publishedGuide(

@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   organizationWorkflowPageSchema,
   organizationPublicationHistorySchema,
+  pilotObservationSchema,
   publishedGuideQuerySchema,
   publishedGuideListSchema,
   publishedGuideStepSchema,
@@ -119,6 +120,28 @@ export async function registerOrganizationApi(
         protectedSession(request),
         workspaceId,
         id,
+        context,
+      );
+    }),
+  );
+  app.post(
+    `${base}/workflows/:id/observations`,
+    {
+      onRequest: protect(true),
+      ...options(
+        "recordSupervisedPilotObservation",
+        organizationPublicationHistorySchema,
+        pilotObservationSchema,
+        true,
+      ),
+    },
+    safe((request, _reply, context) => {
+      const { workspaceId, id } = resource.parse(request.params);
+      return service.recordObservation(
+        protectedSession(request),
+        workspaceId,
+        id,
+        request.body,
         context,
       );
     }),

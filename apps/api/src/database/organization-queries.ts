@@ -121,19 +121,66 @@ export class ScopedOrganization implements OrganizationStore {
       | undefined;
   }
   async history(id: string) {
-    const result = await this.client.query<{
-      revision: string;
-      created_at: Date;
-    }>(
-      "SELECT revision::text,created_at FROM tholi.organization_workflow_versions WHERE workspace_id=$1 AND id=$2 AND action='publish' ORDER BY organization_workflow_versions.revision DESC LIMIT 50",
+    const result = await this.client.query(
+      `SELECT v.revision::text,v.created_at, count(o.attempt_id)::int AS attempts,
+              count(*) FILTER (WHERE engagement IN ('viewed','followed'))::int AS viewed,
+              count(*) FILTER (WHERE engagement='followed')::int AS followed,
+              count(*) FILTER (WHERE outcome IN ('destination-record','destination-state'))::int AS verified,
+              count(*) FILTER (WHERE outcome='abandoned')::int AS abandoned,
+              count(*) FILTER (WHERE stale)::int AS stale
+       FROM tholi.organization_workflow_versions v LEFT JOIN tholi.organization_pilot_observations o
+       USING (workspace_id,id,revision)
+       WHERE v.workspace_id=$1 AND v.id=$2 AND v.action='publish'
+       GROUP BY v.revision,v.created_at ORDER BY v.revision DESC LIMIT 50`,
       [this.scope.workspaceId, id],
     );
     return {
-      revisions: result.rows.map((row) => ({
-        revision: row.revision,
-        publishedAt: row.created_at.toISOString(),
+      revisions: result.rows.map(({ revision, created_at, ...evidence }) => ({
+        revision,
+        publishedAt: created_at.toISOString(),
+        evidence,
       })),
     };
+  }
+  async recordObservation(
+    id: string,
+    input: Parameters<OrganizationStore["recordObservation"]>[1],
+  ) {
+    const { workspaceId } = this.scope;
+    const existing = await this.client.query(
+      "SELECT id,revision::text,engagement,outcome,stale FROM tholi.organization_pilot_observations WHERE workspace_id=$1 AND attempt_id=$2",
+      [workspaceId, input.attemptId],
+    );
+    if (existing.rowCount) {
+      const row = existing.rows[0];
+      if (
+        row.id !== id ||
+        row.revision !== input.revision ||
+        row.engagement !== input.engagement ||
+        row.outcome !== input.outcome ||
+        row.stale !== input.staleTargetRejected
+      )
+        conflict();
+      return;
+    }
+    const added = await this.client.query(
+      `INSERT INTO tholi.organization_pilot_observations(workspace_id,id,revision,attempt_id,engagement,outcome,stale)
+       SELECT $1,$2,$3,$4,$5,$6,$7 FROM tholi.organization_workflow_versions
+       WHERE workspace_id=$1 AND id=$2 AND revision=$3 AND action='publish'
+         AND created_at>now()-interval '90 days'
+         AND (SELECT count(*) FROM tholi.organization_pilot_observations WHERE workspace_id=$1)<$8`,
+      [
+        workspaceId,
+        id,
+        input.revision,
+        input.attemptId,
+        input.engagement,
+        input.outcome,
+        input.staleTargetRejected,
+        ORGANIZATION_LIMITS.historyRows,
+      ],
+    );
+    if (!added.rowCount) conflict();
   }
   private async privileged() {
     const result = await this.client.query(

@@ -18,6 +18,7 @@ import { identityRetention } from "./migrations/015-identity-retention";
 import { jobAdmission } from "./migrations/016-job-admission";
 import { subscriptionBilling } from "./migrations/017-subscription-billing";
 import { organizationPilot } from "./migrations/018-organization-pilot";
+import { pilotObservations } from "./migrations/019-pilot-observations";
 
 export interface DatabaseMigration {
   readonly version: number;
@@ -59,6 +60,7 @@ export const migrations: readonly DatabaseMigration[] = Object.freeze([
   migration(16, "job-admission", jobAdmission),
   migration(17, "subscription-billing-storage", subscriptionBilling),
   migration(18, "organization-pilot", organizationPilot),
+  migration(19, "pilot-observations", pilotObservations),
 ]);
 
 export interface MigrationOptions {
@@ -240,6 +242,7 @@ const appendOnlyTables = [
   "usage_records",
   "organization_workflow_versions",
   "organization_policy_versions",
+  "organization_pilot_observations",
 ] as const;
 
 function runtimeIdentifier(role: string): string {
