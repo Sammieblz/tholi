@@ -1022,6 +1022,7 @@ export async function runLocalStackSmoke({
       checks: report.vm.checks.length,
     });
     stage = "two-replica load and resilience";
+    lastDiagnostic = undefined;
     report.resilience = await runResilienceChecks({
       docker,
       base: base(),
