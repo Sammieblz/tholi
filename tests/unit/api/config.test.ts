@@ -266,6 +266,16 @@ describe("service-only transport policy", () => {
     };
     const options = parseServiceConfig(env).options;
     expect(options.navigation).toEqual({ provider: "fake" });
+    expect(
+      parseServiceConfig({ ...env, THOLI_DETERMINISTIC_NAVIGATION: "true" })
+        .options.navigation,
+    ).toEqual({ provider: "fake", deterministic: true });
+    expect(() =>
+      parseServiceConfig({ THOLI_DETERMINISTIC_NAVIGATION: "true" }),
+    ).toThrow("enabled navigation transport");
+    expect(() =>
+      parseServiceConfig({ ...env, THOLI_DETERMINISTIC_NAVIGATION: "yes" }),
+    ).toThrow("deterministic navigation");
     expect(() =>
       parseServiceConfig({ ...env, THOLI_MODEL_PROVIDER: "vertex" }),
     ).toThrow("Managed HTTP models remain disabled");
@@ -596,8 +606,7 @@ describe("API configuration profiles", () => {
     };
     expect(parseServiceConfig(enabled).options).toMatchObject({
       documentConverterOrigin: "http://document-converter:8796",
-      publicDocumentationFetcherOrigin:
-        "http://public-doc-fetcher:8797",
+      publicDocumentationFetcherOrigin: "http://public-doc-fetcher:8797",
       publicDocumentationCrawling: true,
     });
     expect(

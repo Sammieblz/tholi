@@ -81,6 +81,12 @@ test("a published guide binds only a unique visible ordinary target on a complet
     observed.controls[0].id,
   );
   expect(
+    publishedStepControl(observed, { ...step, roles: ["textbox"] }),
+  ).toBeUndefined();
+  expect(publishedStepControl(observed, { ...step, roles: ["link"] })?.id).toBe(
+    observed.controls[0].id,
+  );
+  expect(
     publishedStepControl({ ...observed, partial: true }, step),
   ).toBeUndefined();
   expect(

@@ -6,11 +6,18 @@ import { OrganizationService } from "../../../apps/api/src/application/organizat
 import { workflowGuides } from "../../../packages/navigation-core/guides";
 import { DEFAULT_ORGANIZATION_POLICY } from "../../../packages/navigation-core/contracts-organization";
 import type { ServiceRequestContext } from "../../../apps/api/src/capabilities";
+import { PostgresJobs } from "../../../apps/api/src/database/jobs";
+import { PostgresDocumentationJobs } from "../../../apps/api/src/database/documentation-jobs";
+import {
+  documentaryChunks,
+  organizationSourceMetadata,
+} from "../../../apps/api/src/application/organization";
 
 export async function runOrganizationChecks(
   runtime: Pool,
   migration: Pool,
   record: (name: string, work: () => Promise<void>) => Promise<void>,
+  worker?: Pool,
 ) {
   const repositories = new PostgresRepositories(runtime),
     service = new OrganizationService(repositories, "development");
@@ -217,6 +224,159 @@ export async function runOrganizationChecks(
       );
     },
   );
+  if (worker)
+    await record(
+      "organization crawl checkpoints survive lease recovery and reject stale fences or withdrawn origins",
+      async () => {
+        const jobs = new PostgresJobs(worker),
+          store = new PostgresDocumentationJobs(worker);
+        const queuedService = new OrganizationService(
+          repositories,
+          "development",
+          {
+            async extract() {
+              return "Repository setup";
+            },
+          },
+          {
+            async crawl() {
+              return { documents: [], visited: 0, skipped: 0 };
+            },
+          },
+        );
+        const input = {
+          id: randomUUID(),
+          input: {
+            schemaVersion: 1,
+            origin: "https://github.com",
+            url: "https://github.com/docs/",
+          },
+        };
+        const queued = await queuedService.startCrawl(
+          owner,
+          workspaceId,
+          input,
+          context,
+        );
+        assert.equal(queued.status, "queued");
+        assert.equal(
+          (await queuedService.startCrawl(owner, workspaceId, input, context))
+            .id,
+          queued.id,
+        );
+        await assert.rejects(() =>
+          queuedService.startCrawl(
+            owner,
+            workspaceId,
+            {
+              ...input,
+              input: { ...input.input, url: "https://github.com/other/" },
+            },
+            context,
+          ),
+        );
+        const kinds = [
+          {
+            kind: "organization.documentation-crawl",
+            version: 1,
+            replaySafe: true,
+          },
+        ];
+        const claim = () =>
+          jobs.claim({
+            workerId: "documentation-check",
+            kinds,
+            leaseMs: 30000,
+            limit: 1,
+          });
+        const [first] = await claim();
+        assert.equal(first.id, queued.id);
+        const initial = await store.read(first);
+        const document = {
+          schemaVersion: 1 as const,
+          title: "Repository setup",
+          origin: "https://github.com",
+          sourceUrl: input.input.url,
+          format: "html" as const,
+          text: "# Repository setup\n\nReview visibility.",
+        };
+        const chunks = documentaryChunks(document.text),
+          metadata = organizationSourceMetadata(document, chunks);
+        const checkpoint = {
+          ...initial.checkpoint,
+          revision: 1,
+          frontier: [],
+          visited: [input.input.url],
+          pages: 1,
+        };
+        await store.checkpoint(first, 0, checkpoint, { metadata, chunks });
+        await migration.query(
+          "UPDATE tholi.jobs SET lease_expires_at=clock_timestamp()-interval '1 second' WHERE id=$1",
+          [first.id],
+        );
+        await claim();
+        await migration.query(
+          "UPDATE tholi.jobs SET available_at=clock_timestamp() WHERE id=$1",
+          [first.id],
+        );
+        const [second] = await claim();
+        assert.ok(second);
+        await assert.rejects(() => store.read(first));
+        assert.equal((await store.read(second)).checkpoint.revision, 1);
+        await assert.rejects(() =>
+          store.checkpoint(second, 0, checkpoint, { metadata, chunks }),
+        );
+        const policy = await service.policy(owner, workspaceId, context);
+        const withdrawn = await service.setPolicy(
+          owner,
+          workspaceId,
+          {
+            expectedRevision: policy.revision,
+            policy: { ...policy.policy, allowedOrigins: [] },
+          },
+          context,
+        );
+        await assert.rejects(() => store.read(second));
+        await service.setPolicy(
+          owner,
+          workspaceId,
+          { expectedRevision: withdrawn.revision, policy: policy.policy },
+          context,
+        );
+        assert.ok(await store.finish(second, 1));
+        assert.equal(
+          (
+            await queuedService.crawlStatus(
+              owner,
+              workspaceId,
+              queued.id,
+              context,
+            )
+          ).status,
+          "succeeded",
+        );
+        await assert.rejects(() =>
+          queuedService.crawlStatus(outsider, workspaceId, queued.id, context),
+        );
+        await assert.rejects(() =>
+          worker.query("SELECT * FROM tholi.organization_crawls"),
+        );
+        await assert.rejects(() =>
+          worker.query("SELECT tholi.store_organization_source($1,$2,$3)", [
+            workspaceId,
+            metadata,
+            JSON.stringify(chunks),
+          ]),
+        );
+        await service.deleteSource(
+          owner,
+          workspaceId,
+          metadata.id,
+          "1",
+          context,
+        );
+      },
+    );
   await record(
     "organization retrieval is scoped, cited, bounded and invalidated by deletion or revocation",
     async () => {

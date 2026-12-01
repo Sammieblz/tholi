@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   createPublicDocumentationCrawler,
+  createPublicDocumentationResourceFetcher,
   isPublicDocumentationAddress,
 } from "../../../apps/api/src/adapters/public-documentation-crawler";
 import {
@@ -16,6 +17,50 @@ const input = publicDocumentationCrawlSchema.parse({
 });
 
 describe("bounded public documentation discovery", () => {
+  it("applies fresh robots rules to renderer resources and blocks encoded traversal before fetching", async () => {
+    const requested: string[] = [];
+    const resource = createPublicDocumentationResourceFetcher(async (url) => {
+      requested.push(url.pathname);
+      if (url.pathname === "/robots.txt")
+        return {
+          status: 200,
+          contentType: "text/plain",
+          body: "User-agent: *\nDisallow: /assets/private.js",
+        };
+      return {
+        status: 200,
+        contentType: "application/javascript",
+        body: "document.title='Documentation';",
+      };
+    });
+    const signal = new AbortController().signal;
+    await expect(
+      resource(input.url, "https://other.example.test/assets/app.js", signal),
+    ).rejects.toThrow();
+    await expect(
+      resource(
+        input.url,
+        "https://docs.example.test/assets/private.js",
+        signal,
+      ),
+    ).rejects.toThrow();
+    expect(requested).not.toContain("/assets/private.js");
+    const result = await resource(
+      input.url,
+      "https://docs.example.test/assets/public.js",
+      signal,
+    );
+    expect(result.contentType).toBe("application/javascript");
+    const crawler = createPublicDocumentationCrawler(async () => {
+      throw Error("Encoded traversal reached transport");
+    });
+    await expect(
+      crawler.crawl(
+        { ...input, url: "https://docs.example.test/docs/%2e%2e%2fadmin" },
+        signal,
+      ),
+    ).rejects.toThrow("CRAWL_INVALID_URL");
+  });
   it("follows robots and a same-origin sitemap within the requested docs section", async () => {
     const requested: string[] = [];
     const crawler = createPublicDocumentationCrawler(
@@ -46,6 +91,7 @@ describe("bounded public documentation discovery", () => {
     expect(result.documents.map((page) => new URL(page.url).pathname)).toEqual([
       "/docs/",
       "/docs/start",
+      "/docs/linked",
     ]);
     expect(result.documents[0].title).toBe("/docs/");
     expect(result.documents[0].html).toContain("not executed");

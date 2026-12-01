@@ -165,7 +165,7 @@ async function createServiceRuntime(
       options.database!,
       options.support,
       observer,
-      !!options.navigation,
+      options.navigation,
       options.plans?.environment,
       options.providers,
       options.documentConverterOrigin,

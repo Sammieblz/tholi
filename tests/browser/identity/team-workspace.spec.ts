@@ -34,6 +34,8 @@ test("a supervised team attempt stays unverified until an independent outcome is
     revisions: [{ revision: "4", publishedAt: now, evidence: observed }],
   };
   let revoked = false;
+  const importIds: string[] = [];
+  let importReadFailed = false;
   await page.route("**/api/v1/**", async (route) => {
     const request = route.request(),
       url = new URL(request.url()),
@@ -67,7 +69,10 @@ test("a supervised team attempt stays unverified until an independent outcome is
         version: 1,
         implementationVersion: "0.11.0",
         supportedVersions: [1],
-        capabilities: ["organization-pilot"],
+        capabilities: [
+          "organization-pilot",
+          "organization-public-document-crawl",
+        ],
         availability: {
           authentication: true,
           accountData: true,
@@ -111,7 +116,31 @@ test("a supervised team attempt stays unverified until an independent outcome is
           },
         };
       else if (path.endsWith("/sources")) body = { items: [] };
-      else if (path.endsWith("/workflows"))
+      else if (path.includes("/crawl-jobs")) {
+        if (request.method() === "POST") {
+          const input = request.postDataJSON();
+          importIds.push(input.id);
+          body = {
+            id: input.id,
+            status: importIds.length === 1 ? "queued" : "failed",
+            visited: 0,
+            pages: 0,
+            skipped: 0,
+            sourceIds: [],
+          };
+        } else if (!importReadFailed) {
+          importReadFailed = true;
+          return route.fulfill({ status: 503, headers, json: {} });
+        } else
+          body = {
+            id: importIds[0],
+            status: "succeeded",
+            visited: 1,
+            pages: 1,
+            skipped: 0,
+            sourceIds: [randomUUID()],
+          };
+      } else if (path.endsWith("/workflows"))
         body = {
           items: [
             {
@@ -168,6 +197,25 @@ test("a supervised team attempt stays unverified until an independent outcome is
       .filter({ hasText: "Independently verified" })
       .locator("+ dd"),
   ).toHaveText("0");
+  const importButton = page.getByRole("button", {
+    name: "Check and import public pages",
+  });
+  await page
+    .getByLabel("Public HTTPS documentation page")
+    .fill("https://github.com/docs/");
+  await importButton.click();
+  await expect(page.getByRole("alert")).toBeVisible();
+  await page.getByRole("button", { name: "Refresh workspace" }).click();
+  await expect(page.getByText(/Import succeeded/)).toBeVisible();
+  await expect(importButton).toBeEnabled();
+  await importButton.click();
+  await expect(page.getByText(/Import failed/)).toBeVisible();
+  expect(importIds).toHaveLength(2);
+  expect(importIds[0]).not.toBe(importIds[1]);
+  await page
+    .getByRole("button", { name: "Publication history and outcomes" })
+    .click();
+  await page.getByText("Record a supervised attempt", { exact: true }).click();
   for (const width of [375, 768, 1024, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     for (const theme of ["dark", "light"]) {

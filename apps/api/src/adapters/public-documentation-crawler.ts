@@ -5,8 +5,13 @@ import { isIP } from "node:net";
 import { parseHTML } from "linkedom";
 import { ORGANIZATION_LIMITS } from "../../../../packages/navigation-core/contracts-organization";
 import type { PublicDocumentationCrawler } from "../application/organization";
-
-const PAGE_LIMIT = ORGANIZATION_LIMITS.crawlPages;
+import {
+  crawlCheckpointSchema,
+  crawlFinished,
+  initialCrawlCheckpoint,
+  type CrawlCheckpoint,
+  type CrawlStep,
+} from "../application/documentation-crawl";
 
 function ipv4Value(address: string): bigint | undefined {
   if (isIP(address) !== 4) return;
@@ -308,6 +313,8 @@ function canonicalPage(value: string, origin: string, prefix: string) {
         url.pathname.startsWith(prefix) || url.pathname === prefix.slice(0, -1)
       ) ||
       path.includes("\\") ||
+      path.split("/").some((part) => part === "." || part === "..") ||
+      /[?#\u0000-\u001f]/.test(path) ||
       /\/(?:login|signin|sign-in|account|admin|logout|checkout)(?:\/|$)/i.test(
         path,
       ) ||
@@ -368,7 +375,11 @@ async function requestFollowingSameOrigin(
     if (
       next.protocol !== "https:" ||
       next.origin !== origin ||
-      !canonicalPage(next.href, origin, "/")
+      next.username ||
+      next.password ||
+      next.search ||
+      next.hash ||
+      !allowed(next)
     )
       throw Error("CRAWL_REDIRECT_BLOCKED");
     next.hash = "";
@@ -377,126 +388,216 @@ async function requestFollowingSameOrigin(
   }
 }
 
+/** Static JS/CSS resources use the same DNS-pinned transport and fresh robots rules. */
+export function createPublicDocumentationResourceFetcher(
+  request: RequestPage = requestPinned,
+) {
+  return async (page: string, resource: string, signal: AbortSignal) => {
+    const seed = new URL(page),
+      url = new URL(resource);
+    const permitted = (candidate: URL) =>
+      candidate.protocol === "https:" &&
+      candidate.origin === seed.origin &&
+      !candidate.username &&
+      !candidate.password &&
+      !candidate.search &&
+      !candidate.hash &&
+      /\.(?:m?js|css)$/i.test(candidate.pathname) &&
+      !/\/(?:login|signin|account|admin|logout|checkout)(?:\/|$)/i.test(
+        decodeURIComponent(candidate.pathname),
+      );
+    if (!canonicalPage(page, seed.origin, "/") || !permitted(url))
+      throw Error("RESOURCE_BLOCKED");
+    const robots = await requestFollowingSameOrigin(
+      new URL("/robots.txt", seed),
+      seed.origin,
+      signal,
+      ORGANIZATION_LIMITS.crawlRobotsBytes,
+      request,
+    );
+    if (![200, 404].includes(robots.response.status))
+      throw Error("RESOURCE_ROBOTS_UNAVAILABLE");
+    const rules =
+      robots.response.status === 200 ? robotsRules(robots.response.body) : [];
+    const result = await requestFollowingSameOrigin(
+      url,
+      seed.origin,
+      signal,
+      ORGANIZATION_LIMITS.crawlPageBytes,
+      request,
+      (candidate) =>
+        permitted(candidate) && robotsAllows(candidate.pathname, rules),
+    );
+    if (
+      result.response.status !== 200 ||
+      !/(?:javascript|ecmascript|text\/css)/i.test(result.response.contentType)
+    )
+      throw Error("RESOURCE_BLOCKED");
+    return {
+      body: result.response.body,
+      contentType: result.response.contentType,
+    };
+  };
+}
+
 /** Public, same-origin, HTTPS-only documentation discovery with a pinned DNS connection. */
 export function createPublicDocumentationCrawler(
   request: RequestPage = requestPinned,
 ): PublicDocumentationCrawler {
-  return {
-    async crawl(input, signal) {
-      const origin = input.origin;
-      const seed = canonicalPage(input.url, origin, "/");
-      if (!seed || seed.href !== input.url) throw Error("CRAWL_INVALID_URL");
-      const lastSlash = seed.pathname.lastIndexOf("/");
-      const prefix = seed.pathname.endsWith("/")
-        ? seed.pathname
-        : /\.[a-z0-9]{1,8}$/i.test(seed.pathname)
-          ? seed.pathname.slice(0, lastSlash + 1) || "/"
-          : seed.pathname + "/";
-      const robotsUrl = new URL("/robots.txt", origin);
-      const robots = await requestFollowingSameOrigin(
-        robotsUrl,
-        origin,
-        signal,
-        ORGANIZATION_LIMITS.crawlRobotsBytes,
-        request,
-      );
-      if (robots.response.status !== 200 && robots.response.status !== 404)
-        throw Error("CRAWL_ROBOTS_UNAVAILABLE");
-      const rules =
-        robots.response.status === 200 ? robotsRules(robots.response.body) : [];
-      const candidates = new Map<string, URL>();
-      const add = (url: URL | undefined) => {
-        if (url && candidates.size < ORGANIZATION_LIMITS.crawlSitemapUrls)
-          candidates.set(url.href, url);
-      };
-      add(seed);
-      const sitemapLine =
-        robots.response.status === 200
-          ? robots.response.body.match(/^\s*sitemap\s*:\s*(\S+)/im)?.[1]
-          : undefined;
-      const sitemapUrl = canonicalPage(
-        sitemapLine || new URL("/sitemap.xml", origin).href,
-        origin,
-        "/",
-      );
-      if (sitemapUrl) {
-        try {
-          const sitemap = await requestFollowingSameOrigin(
-            sitemapUrl,
+  const advance: NonNullable<PublicDocumentationCrawler["advance"]> = async (
+    input,
+    rawState,
+    signal,
+  ) => {
+    const state = crawlCheckpointSchema.parse(rawState);
+    if (crawlFinished(state)) return { checkpoint: state };
+    const origin = input.origin;
+    const seed = canonicalPage(input.url, origin, "/");
+    if (!seed || seed.href !== input.url) throw Error("CRAWL_INVALID_URL");
+    const lastSlash = seed.pathname.lastIndexOf("/");
+    const prefix = seed.pathname.endsWith("/")
+      ? seed.pathname
+      : /\.[a-z0-9]{1,8}$/i.test(seed.pathname)
+        ? seed.pathname.slice(0, lastSlash + 1) || "/"
+        : seed.pathname + "/";
+    const robotsUrl = new URL("/robots.txt", origin);
+    const robots = await requestFollowingSameOrigin(
+      robotsUrl,
+      origin,
+      signal,
+      ORGANIZATION_LIMITS.crawlRobotsBytes,
+      request,
+    );
+    if (robots.response.status !== 200 && robots.response.status !== 404)
+      throw Error("CRAWL_ROBOTS_UNAVAILABLE");
+    const rules =
+      robots.response.status === 200 ? robotsRules(robots.response.body) : [];
+    const candidates = new Map<string, URL>();
+    const add = (url: URL | undefined) => {
+      if (url && candidates.size < 64 && !state.visited.includes(url.href))
+        candidates.set(url.href, url);
+    };
+    for (const entry of state.frontier)
+      add(canonicalPage(entry.url, origin, prefix));
+    const sitemapLine =
+      robots.response.status === 200
+        ? robots.response.body.match(/^\s*sitemap\s*:\s*(\S+)/im)?.[1]
+        : undefined;
+    const sitemapUrl = canonicalPage(
+      sitemapLine || new URL("/sitemap.xml", origin).href,
+      origin,
+      "/",
+    );
+    if (sitemapUrl && state.revision === 0) {
+      try {
+        const sitemap = await requestFollowingSameOrigin(
+          sitemapUrl,
+          origin,
+          signal,
+          ORGANIZATION_LIMITS.crawlRobotsBytes,
+          request,
+          (page) => robotsAllows(page.pathname, rules),
+        );
+        if (
+          sitemap.response.status === 200 &&
+          /(?:xml|text\/plain)/i.test(sitemap.response.contentType)
+        )
+          for (const page of sitemapLocations(
+            sitemap.response.body,
             origin,
-            signal,
-            ORGANIZATION_LIMITS.crawlRobotsBytes,
-            request,
-            (page) => robotsAllows(page.pathname, rules),
-          );
-          if (
-            sitemap.response.status === 200 &&
-            /(?:xml|text\/plain)/i.test(sitemap.response.contentType)
-          )
-            for (const page of sitemapLocations(
-              sitemap.response.body,
-              origin,
-              prefix,
-            ))
-              add(page);
-        } catch (error) {
-          if (signal.aborted) throw error;
-        }
+            prefix,
+          ))
+            add(page);
+      } catch (error) {
+        if (signal.aborted) throw error;
       }
-      const visited = new Set<string>();
-      const documents: { url: string; title: string; html: string }[] = [];
-      let skipped = 0;
-      while (
-        candidates.size &&
-        documents.length < PAGE_LIMIT &&
-        visited.size < ORGANIZATION_LIMITS.crawlSitemapUrls
-      ) {
-        const url = candidates.values().next().value as URL;
-        candidates.delete(url.href);
-        if (visited.has(url.href)) continue;
-        visited.add(url.href);
-        signal.throwIfAborted();
-        if (!robotsAllows(url.pathname, rules)) {
+    }
+    const next = candidates.values().next().value as URL | undefined;
+    if (!next)
+      return {
+        checkpoint: { ...state, frontier: [], revision: state.revision + 1 },
+      };
+    candidates.delete(next.href);
+    const depth =
+      state.frontier.find((entry) => entry.url === next.href)?.depth ?? 1;
+    const visited = new Set([...state.visited, next.href]);
+    let skipped = state.skipped,
+      page: CrawlStep["page"];
+    signal.throwIfAborted();
+    if (!robotsAllows(next.pathname, rules)) skipped++;
+    else {
+      try {
+        const { url: finalUrl, response } = await requestFollowingSameOrigin(
+          next,
+          origin,
+          signal,
+          ORGANIZATION_LIMITS.crawlPageBytes,
+          request,
+          (page) =>
+            !!canonicalPage(page.href, origin, prefix) &&
+            robotsAllows(page.pathname, rules),
+        );
+        if (
+          response.status !== 200 ||
+          !canonicalPage(finalUrl.href, origin, prefix) ||
+          !/text\/html|application\/xhtml\+xml/i.test(response.contentType)
+        ) {
           skipped++;
-          continue;
-        }
-        try {
-          const { url: finalUrl, response } = await requestFollowingSameOrigin(
-            url,
-            origin,
-            signal,
-            ORGANIZATION_LIMITS.crawlPageBytes,
-            request,
-            (page) =>
-              !!canonicalPage(page.href, origin, prefix) &&
-              robotsAllows(page.pathname, rules),
-          );
-          if (
-            response.status !== 200 ||
-            !canonicalPage(finalUrl.href, origin, prefix) ||
-            !/text\/html|application\/xhtml\+xml/i.test(response.contentType)
-          ) {
-            skipped++;
-            continue;
-          }
+        } else if (!state.visited.includes(finalUrl.href)) {
           const parsed = parsePage(response.body, finalUrl);
-          documents.push({
+          visited.add(finalUrl.href);
+          page = {
             url: finalUrl.href,
             title: parsed.title,
             html: response.body,
-          });
-          if (documents.length === 1 && candidates.size === 0) {
+          };
+          if (depth < 3) {
             for (const href of parsed.links) {
               const link = URL.parse(href, finalUrl);
               if (link) add(canonicalPage(link.href, origin, prefix));
             }
           }
-        } catch (error) {
-          if (signal.aborted) throw error;
-          skipped++;
         }
+      } catch (error) {
+        if (signal.aborted) throw error;
+        skipped++;
       }
-      return { documents, visited: visited.size, skipped };
+    }
+    const checkpoint = crawlCheckpointSchema.parse({
+      revision: state.revision + 1,
+      frontier: [...candidates.values()].map((url) => ({
+        url: url.href,
+        depth:
+          state.frontier.find((entry) => entry.url === url.href)?.depth ??
+          depth + 1,
+      })),
+      visited: [...visited].slice(0, 128),
+      pages: state.pages + Number(!!page),
+      skipped,
+    });
+    // Keep room for the input envelope under the existing 128 KiB checkpoint boundary.
+    while (
+      checkpoint.frontier.length &&
+      Buffer.byteLength(JSON.stringify(checkpoint)) > 112 * 1024
+    )
+      checkpoint.frontier.pop();
+    return { checkpoint, ...(page ? { page } : {}) };
+  };
+  return {
+    advance,
+    async crawl(input, signal) {
+      let checkpoint: CrawlCheckpoint = initialCrawlCheckpoint(input.url);
+      const documents: NonNullable<CrawlStep["page"]>[] = [];
+      while (!crawlFinished(checkpoint)) {
+        const step = await advance(input, checkpoint, signal);
+        checkpoint = step.checkpoint;
+        if (step.page) documents.push(step.page);
+      }
+      return {
+        documents,
+        visited: checkpoint.visited.length,
+        skipped: checkpoint.skipped,
+      };
     },
   };
 }

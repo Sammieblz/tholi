@@ -7,6 +7,7 @@ import {
 } from "./contracts-service";
 import { sanitizeSavedText } from "../privacy-redaction";
 import { ORGANIZATION_LIMITS } from "./organization-limits";
+import { jobStatusSchema } from "./contracts-jobs";
 export { ORGANIZATION_LIMITS } from "./organization-limits";
 
 const safeText = (max: number) =>
@@ -318,6 +319,22 @@ export const publicDocumentationCrawlResultSchema = z
     visited: z.number().int().min(0).max(500),
     skipped: z.number().int().min(0).max(500),
     sources: z.array(knowledgeSourceSchema).max(ORGANIZATION_LIMITS.crawlPages),
+  })
+  .strict();
+export const documentationCrawlJobInputSchema = z
+  .object({
+    id: z.string().uuid(),
+    input: publicDocumentationCrawlSchema,
+  })
+  .strict();
+export const documentationCrawlJobSchema = z
+  .object({
+    id: z.string().uuid(),
+    status: jobStatusSchema,
+    visited: z.number().int().min(0).max(128),
+    pages: z.number().int().min(0).max(8),
+    skipped: z.number().int().min(0).max(128),
+    sourceIds: z.array(z.string().uuid()).max(8),
   })
   .strict();
 export const knowledgeSourceExportSchema = z

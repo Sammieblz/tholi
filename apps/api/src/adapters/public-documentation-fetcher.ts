@@ -1,12 +1,21 @@
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import { z } from "zod";
+import { randomUUID } from "node:crypto";
+import { createAdapterHttp, checkAdapterHttpResponse } from "./adapter-http";
 import {
   ORGANIZATION_LIMITS,
   publicDocumentationCrawlSchema,
 } from "../../../../packages/navigation-core/contracts-organization";
 import type { PublicDocumentationCrawler } from "../application/organization";
 import { isMainModule } from "../runtime";
-import { createPublicDocumentationCrawler } from "./public-documentation-crawler";
+import {
+  createPublicDocumentationCrawler,
+  createPublicDocumentationResourceFetcher,
+} from "./public-documentation-crawler";
+import {
+  crawlCheckpointSchema,
+  crawlStepSchema,
+} from "../application/documentation-crawl";
 
 const fetchedPageSchema = z
   .object({
@@ -30,7 +39,10 @@ const internalResultSchema = z
           ORGANIZATION_LIMITS.crawlPageBytes,
       )
     )
-      ctx.addIssue({ code: "custom", message: "Fetched page exceeds its byte budget." });
+      ctx.addIssue({
+        code: "custom",
+        message: "Fetched page exceeds its byte budget.",
+      });
   });
 
 function requestLimit(request: IncomingMessage, maxBytes: number) {
@@ -47,7 +59,11 @@ function requestLimit(request: IncomingMessage, maxBytes: number) {
   })();
 }
 
-function writeJson(response: import("node:http").ServerResponse, status: number, value: unknown) {
+function writeJson(
+  response: import("node:http").ServerResponse,
+  status: number,
+  value: unknown,
+) {
   response.statusCode = status;
   response.setHeader("Cache-Control", "no-store");
   response.setHeader("Content-Type", "application/json; charset=utf-8");
@@ -64,7 +80,10 @@ export function createPublicDocumentationFetcherServer(
       writeJson(response, 200, { ready: true });
       return;
     }
-    if (request.method !== "POST" || request.url !== "/crawl") {
+    if (
+      request.method !== "POST" ||
+      !["/crawl", "/advance", "/resource"].includes(request.url || "")
+    ) {
       writeJson(response, 404, { error: "NOT_FOUND" });
       return;
     }
@@ -79,17 +98,48 @@ export function createPublicDocumentationFetcherServer(
       if (!response.writableEnded) controller.abort();
     });
     try {
-      const input = publicDocumentationCrawlSchema.parse(
-        JSON.parse(await requestLimit(request, 4096)),
-      );
-      const result = internalResultSchema.parse(
-        await crawler.crawl(input, AbortSignal.any([
-          controller.signal, AbortSignal.timeout(30_000),
-        ])),
-      );
+      const raw = JSON.parse(await requestLimit(request, 128 * 1024));
+      const signal = AbortSignal.any([
+        controller.signal,
+        AbortSignal.timeout(30_000),
+      ]);
+      let result: unknown;
+      if (request.url === "/resource") {
+        const { page, url } = z
+          .object({
+            page: z.string().url().max(2048),
+            url: z.string().url().max(2048),
+          })
+          .strict()
+          .parse(raw);
+        result = await createPublicDocumentationResourceFetcher()(
+          page,
+          url,
+          signal,
+        );
+      } else if (request.url === "/advance") {
+        const { input, checkpoint } = z
+          .object({
+            input: publicDocumentationCrawlSchema,
+            checkpoint: crawlCheckpointSchema,
+          })
+          .strict()
+          .parse(raw);
+        if (!crawler.advance) throw Error("CRAWL_UNAVAILABLE");
+        result = crawlStepSchema.parse(
+          await crawler.advance(input, checkpoint, signal),
+        );
+      } else
+        result = internalResultSchema.parse(
+          await crawler.crawl(
+            publicDocumentationCrawlSchema.parse(raw),
+            signal,
+          ),
+        );
       if (!response.destroyed) writeJson(response, 200, result);
     } catch {
-      if (!response.destroyed) writeJson(response, 422, { error: "CRAWL_FAILED" });
+      if (!response.destroyed)
+        writeJson(response, 422, { error: "CRAWL_FAILED" });
     } finally {
       active = false;
     }
@@ -104,48 +154,58 @@ export function createPublicDocumentationFetcherServer(
 export function createRemotePublicDocumentationCrawler(
   origin: string,
 ): PublicDocumentationCrawler {
-  const endpoint = new URL("/crawl", origin);
-  return {
-    async crawl(input, signal) {
-      const controller = new AbortController();
-      const abort = () => controller.abort(signal.reason);
-      signal.addEventListener("abort", abort, { once: true });
-      const timeout = setTimeout(() => controller.abort(), 120_000);
-      try {
-        const response = await fetch(endpoint, {
+  const call = async <T>(
+    path: string,
+    body: unknown,
+    schema: z.ZodType<T>,
+    signal: AbortSignal,
+    maxBytes: number,
+  ) => {
+    const failure = () => Error("PUBLIC_CRAWLER_UNAVAILABLE");
+    const http = createAdapterHttp(
+      { requestId: randomUUID(), signal, deadlineAt: Date.now() + 30000 },
+      30000,
+      failure,
+    );
+    try {
+      const response = await http.within(() =>
+        fetch(new URL(path, origin), {
           method: "POST",
-          headers: { "content-type": "application/json", accept: "application/json" },
-          body: JSON.stringify(input),
-          signal: controller.signal,
+          headers: {
+            "content-type": "application/json",
+            accept: "application/json",
+          },
+          body: JSON.stringify(body),
+          signal: http.signal,
           redirect: "error",
-        });
-        if (!response.ok || !response.body)
-          throw Error("PUBLIC_CRAWLER_UNAVAILABLE");
-        const maxBytes =
-          ORGANIZATION_LIMITS.crawlPages * ORGANIZATION_LIMITS.crawlPageBytes * 4 +
-          64 * 1024;
-        const reader = response.body.getReader();
-        const chunks: Uint8Array[] = [];
-        let bytes = 0;
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          bytes += value.byteLength;
-          if (bytes > maxBytes) {
-            await reader.cancel();
-            throw Error("PUBLIC_CRAWLER_RESPONSE_TOO_LARGE");
-          }
-          chunks.push(value);
-        }
-        const text = new TextDecoder("utf-8", { fatal: true }).decode(
-          Buffer.concat(chunks.map((chunk) => Buffer.from(chunk))),
-        );
-        return internalResultSchema.parse(JSON.parse(text));
-      } finally {
-        clearTimeout(timeout);
-        signal.removeEventListener("abort", abort);
-      }
-    },
+        }),
+      );
+      checkAdapterHttpResponse(response, failure);
+      return schema.parse(await http.json(response, maxBytes));
+    } finally {
+      http.close();
+    }
+  };
+  return {
+    advance: (input, checkpoint, signal) =>
+      call(
+        "/advance",
+        { input, checkpoint },
+        crawlStepSchema,
+        signal,
+        2 * 1024 * 1024,
+      ),
+    crawl: (input, signal) =>
+      call(
+        "/crawl",
+        input,
+        internalResultSchema,
+        signal,
+        ORGANIZATION_LIMITS.crawlPages *
+          ORGANIZATION_LIMITS.crawlPageBytes *
+          4 +
+          64 * 1024,
+      ),
   };
 }
 

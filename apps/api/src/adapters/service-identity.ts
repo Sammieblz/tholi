@@ -17,6 +17,7 @@ import { ProductAnalyticsService } from "../application/analytics";
 import type { Observability } from "../application/observability";
 import { NavigationTransportService } from "../application/navigation";
 import { createFakeNavigationModel } from "./fake-navigation-model";
+import { createDeterministicNavigationModel } from "./deterministic-navigation-model";
 import { CreditService } from "../application/quotas";
 import { fakeDevelopmentChargingPolicy } from "../../../../packages/navigation-core/contracts-credits";
 import { PlanService } from "../application/plans";
@@ -38,7 +39,7 @@ export async function createIdentityRuntime(
   database: DatabaseOptions,
   supportOptions?: SupportRuntimeOptions,
   observer?: Observability,
-  navigationEnabled = false,
+  navigationEnabled: boolean | ServiceApiOptions["navigation"] = false,
   planEnvironment: "development" | "production" = "production",
   providerOptions?: ServiceApiOptions["providers"],
   documentConverterOrigin?: string,
@@ -63,7 +64,10 @@ export async function createIdentityRuntime(
       repositories,
       fakeDevelopmentChargingPolicy,
     );
-    const model = createFakeNavigationModel();
+    const model =
+      typeof navigationEnabled === "object" && navigationEnabled.deterministic
+        ? createDeterministicNavigationModel()
+        : createFakeNavigationModel();
     let support: SupportService | undefined;
     let supportStore: PostgresSupport | undefined;
     if (supportOptions) {

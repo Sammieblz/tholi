@@ -1643,7 +1643,7 @@ export async function runPostgresChecks(options: PostgresCheckOptions) {
     await runAccountChecks(runtime, migration, record, worker);
     await runIdentityChecks(runtime, migration, record, worker);
     await runAuthorizationChecks(runtime, migration, record);
-    await runOrganizationChecks(runtime, migration, record);
+    await runOrganizationChecks(runtime, migration, record, worker);
     if (worker) {
       await runJobChecks(runtime, migration, worker, record);
       await runSupportChecks(runtime, migration, worker, record);

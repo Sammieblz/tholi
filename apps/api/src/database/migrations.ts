@@ -19,6 +19,7 @@ import { jobAdmission } from "./migrations/016-job-admission";
 import { subscriptionBilling } from "./migrations/017-subscription-billing";
 import { organizationPilot } from "./migrations/018-organization-pilot";
 import { pilotObservations } from "./migrations/019-pilot-observations";
+import { documentationJobs } from "./migrations/020-documentation-jobs";
 
 export interface DatabaseMigration {
   readonly version: number;
@@ -61,6 +62,7 @@ export const migrations: readonly DatabaseMigration[] = Object.freeze([
   migration(17, "subscription-billing-storage", subscriptionBilling),
   migration(18, "organization-pilot", organizationPilot),
   migration(19, "pilot-observations", pilotObservations),
+  migration(20, "documentation-jobs", documentationJobs),
 ]);
 
 export interface MigrationOptions {
@@ -84,6 +86,16 @@ async function grantWorker(client: PoolClient, role: string) {
   )
     return;
   await client.query(`GRANT USAGE ON SCHEMA tholi TO ${identifier}`);
+  if (
+    (
+      await client.query(
+        "SELECT to_regclass('tholi.organization_crawls') AS present",
+      )
+    ).rows[0]?.present
+  )
+    await client.query(
+      `GRANT EXECUTE ON FUNCTION tholi.organization_crawl_step(uuid,uuid,uuid,uuid,integer,jsonb,jsonb,jsonb) TO ${identifier}`,
+    );
   await client.query(`GRANT SELECT ON tholi.schema_migrations,tholi.accounts,tholi.workspaces,
     tholi.memberships,tholi.consents,tholi.jobs,tholi.outbox TO ${identifier}`);
   await client.query(
@@ -242,6 +254,7 @@ const appendOnlyTables = [
   "usage_records",
   "organization_workflow_versions",
   "organization_policy_versions",
+  "organization_crawls",
   "organization_pilot_observations",
 ] as const;
 
@@ -353,6 +366,10 @@ async function grantRuntime(client: PoolClient, role: string) {
   if (existing.has("organization_policies"))
     await client.query(
       `GRANT EXECUTE ON FUNCTION tholi.organization_access(uuid) TO ${identifier}`,
+    );
+  if (existing.has("organization_crawls"))
+    await client.query(
+      `GRANT EXECUTE ON FUNCTION tholi.store_organization_source(uuid,jsonb,jsonb) TO ${identifier}`,
     );
   await client.query(`GRANT USAGE ON SCHEMA tholi TO ${identifier}`);
   // Durable application tables get no DELETE, TRUNCATE, DDL or future-table

@@ -348,6 +348,10 @@ export function publishedStepControl(
       control.enabled &&
       !control.occluded &&
       !control.reference?.frameId &&
+      (!step.roles ||
+        step.roles.includes(
+          control.role as NonNullable<typeof step.roles>[number],
+        )) &&
       (!step.context?.length || inMilestoneContext(control, step)) &&
       step.targets.some((target) => candidateScore(control, target) === 1),
   );

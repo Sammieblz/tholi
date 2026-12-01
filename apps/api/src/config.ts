@@ -48,7 +48,7 @@ export interface ServiceApiOptions {
   identity?: IdentityOptions;
   database?: DatabaseOptions;
   support?: SupportRuntimeOptions;
-  navigation?: { provider: "fake" };
+  navigation?: { provider: "fake"; deterministic?: boolean };
   plans?: { environment: "development" | "production" };
   providers?: { keyring: ProviderSecretKeyring };
 }
@@ -377,7 +377,10 @@ export function validateServiceOptions(
   let navigation: ServiceApiOptions["navigation"];
   if (options.navigation !== undefined) {
     const parsed = z
-      .object({ provider: z.literal("fake") })
+      .object({
+        provider: z.literal("fake"),
+        deterministic: z.boolean().optional(),
+      })
       .strict()
       .safeParse(options.navigation);
     if (!parsed.success)
@@ -452,7 +455,9 @@ export function validateServiceOptions(
     ...(publicDocumentationFetcherOrigin
       ? { publicDocumentationFetcherOrigin }
       : {}),
-    ...(publicDocumentationCrawling ? { publicDocumentationCrawling: true } : {}),
+    ...(publicDocumentationCrawling
+      ? { publicDocumentationCrawling: true }
+      : {}),
     ...(plans ? { plans } : {}),
     ...(navigation ? { navigation } : {}),
     ...(providers ? { providers } : {}),
@@ -919,6 +924,37 @@ export function parseDatabaseConfig(
 
 /** Independent worker profile. No identity, HTTP-session or model credentials. */
 export function parseWorkerConfig(env: Environment) {
+  const crawl = environmentValue(env, "THOLI_PUBLIC_DOCUMENTATION_CRAWLING");
+  if (crawl !== undefined && !["true", "false"].includes(crawl))
+    throw new Error("Invalid documentation worker availability.");
+  const documentation =
+    crawl === "true"
+      ? {
+          converterOrigin: requiredEnvironment(
+            env,
+            "THOLI_DOCUMENT_CONVERTER_ORIGIN",
+          ),
+          fetcherOrigin: requiredEnvironment(
+            env,
+            "THOLI_PUBLIC_DOCUMENTATION_FETCHER_ORIGIN",
+          ),
+          rendererOrigin: environmentValue(
+            env,
+            "THOLI_DOCUMENTATION_RENDERER_ORIGIN",
+          ),
+        }
+      : undefined;
+  if (
+    documentation &&
+    (env.NODE_ENV !== "development" ||
+      documentation.converterOrigin !== "http://document-converter:8796" ||
+      documentation.fetcherOrigin !== "http://public-doc-fetcher:8797" ||
+      (documentation.rendererOrigin &&
+        documentation.rendererOrigin !== "http://document-renderer:8798"))
+  )
+    throw new Error(
+      "Documentation jobs require isolated development adapters.",
+    );
   const budget = (
     name: string,
     fallback: number,
@@ -932,6 +968,7 @@ export function parseWorkerConfig(env: Environment) {
   if (heartbeatMs * 2 >= leaseMs)
     throw new Error("Worker heartbeat must be less than half its lease.");
   return {
+    ...(documentation ? { documentation } : {}),
     database: parseDatabaseConfig(env, "worker"),
     productEnvironment:
       env.NODE_ENV === "development"
@@ -1115,6 +1152,13 @@ export function parseServiceConfig(env: Environment) {
     env,
     "THOLI_NAVIGATION_TRANSPORT_ENABLED",
   );
+  const deterministic = environmentValue(env, "THOLI_DETERMINISTIC_NAVIGATION");
+  if (deterministic !== undefined && !["true", "false"].includes(deterministic))
+    throw new Error("Invalid deterministic navigation configuration.");
+  if (deterministic === "true" && navigation !== "true")
+    throw new Error(
+      "Deterministic navigation requires enabled navigation transport.",
+    );
   if (
     navigation !== undefined &&
     navigation !== "true" &&
@@ -1218,7 +1262,12 @@ export function parseServiceConfig(env: Environment) {
         ? { publicDocumentationCrawling: true }
         : {}),
       ...(navigation === "true"
-        ? { navigation: { provider: "fake" as const } }
+        ? {
+            navigation: {
+              provider: "fake" as const,
+              ...(deterministic === "true" ? { deterministic: true } : {}),
+            },
+          }
         : {}),
       ...(providers ? { providers } : {}),
       ...(supportEnabled(env)

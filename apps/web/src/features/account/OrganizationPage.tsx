@@ -17,10 +17,12 @@ import {
   knowledgeSourceSchema,
   knowledgeSourceExportSchema,
   documentaryRetrievalSchema,
-  publicDocumentationCrawlResultSchema,
+  documentationCrawlJobSchema,
   ORGANIZATION_LIMITS,
   type OrganizationWorkflow,
 } from "../../../../../packages/navigation-core/contracts-organization";
+import { workflowGuideSchema } from "../../../../../packages/navigation-core/workflow-contracts";
+import { jobSchema } from "../../../../../packages/navigation-core/contracts-jobs";
 import { workflowGuides } from "../../../../../packages/navigation-core/guides";
 import {
   capturedWorkflowGuide,
@@ -193,7 +195,10 @@ function TeamWorkspace({
     useState<z.infer<typeof documentaryRetrievalSchema>>();
   const [crawlUrl, setCrawlUrl] = useState("");
   const [crawlResult, setCrawlResult] =
-    useState<z.infer<typeof publicDocumentationCrawlResultSchema>>();
+    useState<z.infer<typeof documentationCrawlJobSchema>>();
+  const crawlAttempt = useRef<{ id: string; url: string } | undefined>(
+    undefined,
+  );
   const heading = useId(),
     policyId = useId();
   useEffect(() => {
@@ -265,6 +270,43 @@ function TeamWorkspace({
     setRetrieval(undefined);
     setEditing(undefined);
   };
+  const runningCrawl =
+    crawlResult && ["queued", "running"].includes(crawlResult.status)
+      ? crawlResult.id
+      : undefined;
+  useEffect(() => {
+    if (!runningCrawl) return;
+    const abort = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    const poll = async () => {
+      try {
+        if (document.visibilityState === "hidden") {
+          timer = setTimeout(poll, 2000);
+          return;
+        }
+        const result = await request(
+          `${base}/crawl-jobs/${runningCrawl}`,
+          documentationCrawlJobSchema,
+          "GET",
+          undefined,
+          abort.signal,
+        );
+        if (abort.signal.aborted) return;
+        setCrawlResult(result);
+        if (!["queued", "running"].includes(result.status)) {
+          crawlAttempt.current = undefined;
+          setRefresh((value) => value + 1);
+        } else timer = setTimeout(poll, 1500);
+      } catch (failure) {
+        if (!abort.signal.aborted) setError(accountError(failure));
+      }
+    };
+    timer = setTimeout(poll, 1000);
+    return () => {
+      abort.abort();
+      clearTimeout(timer);
+    };
+  }, [request, base, runningCrawl, refresh]);
   const transition = (
     workflow: OrganizationWorkflow,
     action: "submit" | "approve" | "publish" | "retire" | "restore",
@@ -690,24 +732,34 @@ function TeamWorkspace({
                 return;
               }
               setError("");
+              if (crawlAttempt.current?.url !== page.href)
+                crawlAttempt.current = {
+                  id: crypto.randomUUID(),
+                  url: page.href,
+                };
               void operation.run(
                 (signal) =>
                   request(
-                    `${base}/crawl`,
-                    publicDocumentationCrawlResultSchema,
+                    `${base}/crawl-jobs`,
+                    documentationCrawlJobSchema,
                     "POST",
                     {
-                      schemaVersion: 1,
-                      origin: page.origin,
-                      url: page.href,
+                      id: crawlAttempt.current!.id,
+                      input: {
+                        schemaVersion: 1,
+                        origin: page.origin,
+                        url: page.href,
+                      },
                     },
                     signal,
                   ),
                 (result) => {
                   setCrawlResult(result);
+                  if (!["queued", "running"].includes(result.status))
+                    crawlAttempt.current = undefined;
                   changed();
                 },
-                "Public documentation was imported for this workspace.",
+                "The documentation import was queued. You can leave this page while it continues.",
               );
             }}
           >
@@ -728,19 +780,59 @@ function TeamWorkspace({
                 required
               />
             </label>
-            <button disabled={!crawlUrl.trim() || operation.busy}>
+            <button
+              disabled={!crawlUrl.trim() || operation.busy || !!runningCrawl}
+            >
               Check and import public pages
             </button>
           </form>
         )}
         {crawlResult && (
           <p role="status">
-            Imported {crawlResult.sources.length} pages. Checked{" "}
-            {crawlResult.visited}
+            Import {crawlResult.status}. Saved {crawlResult.sourceIds.length}{" "}
+            pages. Checked {crawlResult.visited}
             {crawlResult.skipped
               ? `, skipped ${crawlResult.skipped} by access rules or page limits.`
               : "."}
           </p>
+        )}
+        {runningCrawl && (
+          <button
+            disabled={operation.busy}
+            onClick={() =>
+              operation.run(
+                async (signal) => {
+                  const path =
+                    `/api/v1/workspaces/${workspaceId}/jobs/${runningCrawl}` as const;
+                  const job = await request(
+                    path,
+                    jobSchema,
+                    "GET",
+                    undefined,
+                    signal,
+                  );
+                  await request(
+                    `${path}/cancel`,
+                    jobSchema,
+                    "POST",
+                    { expectedRevision: job.revision },
+                    signal,
+                  );
+                  return request(
+                    `${base}/crawl-jobs/${runningCrawl}`,
+                    documentationCrawlJobSchema,
+                    "GET",
+                    undefined,
+                    signal,
+                  );
+                },
+                setCrawlResult,
+                "Import cancellation requested. Pages already saved remain in your workspace.",
+              )
+            }
+          >
+            Stop importing
+          </button>
         )}
         <ul className="organization-items">
           {sources.map((source) => (
@@ -1030,6 +1122,9 @@ function WorkflowEditor({
               ...step,
               targets: terms(`targets-${index}`),
               context: terms(`context-${index}`),
+              roles: values.getAll(`roles-${index}`).length
+                ? values.getAll(`roles-${index}`).map(String)
+                : undefined,
             })),
           };
           const valid = organizationWorkflowDraftSchema.safeParse({
@@ -1190,6 +1285,25 @@ function WorkflowEditor({
                     defaultValue={(step.context || []).join("\n")}
                   />
                 </label>
+                <fieldset>
+                  <legend>Allowed interface roles</legend>
+                  <p>
+                    Leave all roles unselected to match by label and region.
+                  </p>
+                  {workflowGuideSchema.shape.milestones.element.shape.roles
+                    .unwrap()
+                    .element.options.map((role) => (
+                      <label key={role}>
+                        <input
+                          type="checkbox"
+                          name={`roles-${index}`}
+                          value={role}
+                          defaultChecked={step.roles?.includes(role) || false}
+                        />
+                        {role}
+                      </label>
+                    ))}
+                </fieldset>
               </details>
             </li>
           ))}

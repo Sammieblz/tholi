@@ -615,3 +615,22 @@ The team workspace follows the project baseline UI and accessibility guidance
 with labeled native form controls, status announcements and explicit import
 actions. The new organization views still require focused checks across themes,
 viewport widths and keyboard and assistive technology interactions.
+
+### Completion work, November 30, 2026
+
+PR #104 adds the team workspace and supervised outcome reporting. The follow-up
+implementation extends the existing PostgreSQL queue with fenced documentation
+checkpoints, source writes and resumable public imports. A separate internal
+Playwright renderer handles JavaScript documentation through the same bounded
+fetcher. Target authoring includes optional interface roles alongside semantic
+labels and region constraints. The optional deterministic API model uses the
+existing normalized BM25 ranking and ordinary-control eligibility checks.
+
+Supervised outcome records are explicit administrator observations. Their
+viewed, followed and independently checked result counts retain the workflow
+publication revision. Browser verification continues to own automatic arrival.
+The optional language and vision candidates remain unpromoted until the
+hardware qualification passes.
+
+Current results and remaining acceptance are recorded in
+[the pilot validation record](../development/testing/navigation-pilot-validation.md).

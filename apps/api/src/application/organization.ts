@@ -1,6 +1,6 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
-import { bm25 } from "../../../../packages/nlp/retrieval";
+import { bm25, words } from "../../../../packages/nlp/retrieval";
 import {
   ORGANIZATION_LIMITS,
   organizationWorkflowDraftSchema,
@@ -23,6 +23,8 @@ import {
   knowledgeSourceExportSchema,
   publicDocumentationCrawlSchema,
   publicDocumentationCrawlResultSchema,
+  documentationCrawlJobInputSchema,
+  documentationCrawlJobSchema,
   type OrganizationWorkflow,
   type OrganizationWorkflowDraft,
   type OrganizationWorkflowAction,
@@ -31,6 +33,8 @@ import {
 import type { ServiceRequestContext } from "../capabilities";
 import type { IdentitySession } from "./identity-contracts";
 import type { AuthorizationContextReader } from "./authorization-policy";
+import type { CrawlCheckpoint, CrawlStep } from "./documentation-crawl";
+import type { Job } from "../database/contracts";
 import {
   AuthorizationError,
   withAuthorization,
@@ -38,11 +42,32 @@ import {
 } from "./authorization";
 
 export interface OrganizationTransaction extends AuthorizationContextReader {
+  getJob(id: string): Promise<Job | undefined>;
+  enqueueJob(input: {
+    id: string;
+    kind: string;
+    version: number;
+    idempotencyKey: string;
+    maxAttempts: number;
+    replaySafe: boolean;
+    recordReferences: { accountId: string };
+  }): Promise<Job>;
   withOrganization<T>(
     work: (store: OrganizationStore) => Promise<T>,
   ): Promise<T>;
 }
 export interface OrganizationStore {
+  createCrawl(
+    id: string,
+    input: z.infer<typeof publicDocumentationCrawlSchema>,
+  ): Promise<void>;
+  crawl(id: string): Promise<
+    | {
+        input: z.infer<typeof publicDocumentationCrawlSchema>;
+        result: z.infer<typeof documentationCrawlJobSchema>;
+      }
+    | undefined
+  >;
   recordObservation(
     id: string,
     input: z.infer<typeof pilotObservationSchema>,
@@ -79,6 +104,11 @@ export interface DocumentConverter {
   ): Promise<string>;
 }
 export interface PublicDocumentationCrawler {
+  advance?(
+    input: z.infer<typeof publicDocumentationCrawlSchema>,
+    checkpoint: CrawlCheckpoint,
+    signal: AbortSignal,
+  ): Promise<CrawlStep>;
   crawl(
     input: z.infer<typeof publicDocumentationCrawlSchema>,
     signal: AbortSignal,
@@ -92,6 +122,21 @@ type Principal = Pick<IdentitySession, "accountId">;
 export function organizationDigest(value: unknown) {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
+export function organizationSourceMetadata(
+  input: z.infer<typeof knowledgeDocumentSchema>,
+  chunks: string[],
+) {
+  return knowledgeSourceSchema.parse({
+    id: randomUUID(),
+    revision: "1",
+    title: input.title,
+    origin: input.origin,
+    ...(input.sourceUrl ? { sourceUrl: input.sourceUrl } : {}),
+    sha256: organizationDigest(chunks),
+    observedAt: new Date().toISOString(),
+    chunks: chunks.length,
+  });
+}
 
 /** One bounded document splitter. It preserves order, citations and UTF-8 limits. */
 export function documentaryChunks(text: string): string[] {
@@ -104,6 +149,27 @@ export function documentaryChunks(text: string): string[] {
   const chunks: string[] = [];
   let current = "";
   let currentBytes = 0;
+  const similarity = (left: string, right: string) => {
+    const frequencies = (value: string) => {
+      const result = new Map<string, number>();
+      for (const word of words(value))
+        result.set(word, (result.get(word) || 0) + 1);
+      return result;
+    };
+    const a = frequencies(left),
+      b = frequencies(right);
+    const norm = (vector: Map<string, number>) =>
+      Math.sqrt(
+        [...vector.values()].reduce((sum, value) => sum + value * value, 0),
+      );
+    const denominator = norm(a) * norm(b);
+    return denominator
+      ? [...a].reduce(
+          (sum, [term, value]) => sum + value * (b.get(term) || 0),
+          0,
+        ) / denominator
+      : 0;
+  };
   // Paragraph/heading boundaries take precedence; very long paragraphs are split
   // by Unicode code point without breaking UTF-8 or allocating pairwise matrices.
   for (const paragraph of text.replace(/\r\n?/g, "\n").split(/\n\s*\n/)) {
@@ -114,7 +180,11 @@ export function documentaryChunks(text: string): string[] {
     const cleanBytes = Buffer.byteLength(clean, "utf8");
     if (
       current &&
-      currentBytes + 2 + cleanBytes <= ORGANIZATION_LIMITS.chunkBytes
+      currentBytes + 2 + cleanBytes <= ORGANIZATION_LIMITS.chunkBytes &&
+      !/^#{1,6}\s/.test(clean) &&
+      (/^#{1,6}\s[^\n]+$/.test(current) ||
+        current.length < 80 ||
+        similarity(current, clean) >= 0.2)
     ) {
       current += "\n\n" + clean;
       currentBytes += 2 + cleanBytes;
@@ -162,6 +232,101 @@ export class OrganizationService {
   }
   get publicCrawlingAvailable() {
     return this.available && !!this.converter && !!this.crawler;
+  }
+  async startCrawl(
+    principal: Principal,
+    workspaceId: string,
+    raw: unknown,
+    context: ServiceRequestContext,
+  ) {
+    const { id, input } = documentationCrawlJobInputSchema.parse(raw);
+    if (!this.publicCrawlingAvailable)
+      throw new AuthorizationError(
+        503,
+        "UNAVAILABLE",
+        "Public documentation import is unavailable.",
+      );
+    return withAuthorization(
+      this.repositories,
+      principal,
+      workspaceId,
+      "organization.publish",
+      (repository) =>
+        repository.withOrganization(async (store) => {
+          if (
+            !(await store.policy()).policy.allowedOrigins.includes(input.origin)
+          )
+            throw new AuthorizationError(
+              403,
+              "FORBIDDEN",
+              "Approve this application origin first.",
+            );
+          const existing = await store.crawl(id);
+          if (existing) {
+            if (
+              organizationDigest(existing.input) !== organizationDigest(input)
+            )
+              throw new AuthorizationError(
+                409,
+                "CONFLICT",
+                "This import identifier is already in use.",
+              );
+            return existing.result;
+          }
+          if (await repository.getJob(id))
+            throw new AuthorizationError(
+              409,
+              "CONFLICT",
+              "Start a new import with a new identifier.",
+            );
+          await repository.enqueueJob({
+            id,
+            kind: "organization.documentation-crawl",
+            version: 1,
+            idempotencyKey: "documentation:" + id,
+            maxAttempts: 3,
+            replaySafe: true,
+            recordReferences: { accountId: principal.accountId },
+          });
+          await store.createCrawl(id, input);
+          return (await store.crawl(id))!.result;
+        }),
+      context,
+    );
+  }
+  crawlStatus(
+    principal: Principal,
+    workspaceId: string,
+    id: string,
+    context: ServiceRequestContext,
+  ) {
+    z.string().uuid().parse(id);
+    return this.run(
+      principal,
+      workspaceId,
+      "organization.read",
+      context,
+      async (store) => {
+        const result = await store.crawl(id);
+        if (!result)
+          throw new AuthorizationError(
+            404,
+            "NOT_FOUND",
+            "The documentation import is unavailable.",
+          );
+        if (
+          !(await store.policy()).policy.allowedOrigins.includes(
+            result.input.origin,
+          )
+        )
+          throw new AuthorizationError(
+            403,
+            "FORBIDDEN",
+            "This application origin is no longer approved.",
+          );
+        return result.result;
+      },
+    );
   }
   private run<T>(
     principal: Principal,

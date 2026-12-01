@@ -383,6 +383,30 @@ sign in to applications or fetch authenticated company records. The import
 stores at most eight extracted pages as organization sources. Administrators
 must approve the exact application origin before importing.
 
+The team workspace queues public imports through the existing PostgreSQL jobs
+owner. The worker saves each extracted source and its next frontier together
+under the current lease. Restarting a worker resumes from that checkpoint.
+Withdrawing an origin or revoking membership stops further authorized imports.
+Use **Stop importing** to request cancellation. Previously saved pages can be
+removed individually from the source list.
+
+The profile also builds an isolated Playwright renderer for documentation that
+requires JavaScript. Its container has internal networks, a read-only filesystem,
+no account credentials and bounded memory, processes and execution time. Scripts
+and styles are fetched through the same DNS-pinned, robots-aware public fetcher.
+The renderer blocks application API requests, form submissions, downloads,
+cross-origin resources and WebSockets. The ordinary service image continues
+using its existing Node runtime.
+
+For grounded development proposals without a provider, enable both
+`THOLI_NAVIGATION_TRANSPORT_ENABLED=true` and
+`THOLI_DETERMINISTIC_NAVIGATION=true` on the API. This uses the existing
+normalization and BM25 owners to rank eligible current controls. Ambiguous,
+consequential or partial observations require clarification or another
+observation. Requests retain the existing development transport, identity,
+consent, quota, cancellation and replay checks. Their external-provider tokens
+and liability are zero. Real usage limits remain development policy.
+
 Use the same `--profile knowledge` option when checking status or logs. Normal
 teardown removes the optional services while preserving database and storage
 volumes. The profile is development tooling, not a production crawler deployment

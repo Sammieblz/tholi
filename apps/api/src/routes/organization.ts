@@ -21,6 +21,8 @@ import {
   knowledgeSourceExportSchema,
   publicDocumentationCrawlSchema,
   publicDocumentationCrawlResultSchema,
+  documentationCrawlJobInputSchema,
+  documentationCrawlJobSchema,
 } from "../../../../packages/navigation-core/contracts-organization";
 import type { OrganizationService } from "../application/organization";
 import type { IdentityService } from "../application/identity";
@@ -307,6 +309,48 @@ export async function registerOrganizationApi(
         ),
       ),
     );
+  if (service.publicCrawlingAvailable)
+    app.post(
+      base + "/crawl-jobs",
+      {
+        onRequest: [protect(true), admitImport],
+        bodyLimit: 4096,
+        ...options(
+          "startOrganizationDocumentationJob",
+          documentationCrawlJobSchema,
+          documentationCrawlJobInputSchema,
+        ),
+      },
+      safe((request, _reply, context) =>
+        service.startCrawl(
+          protectedSession(request),
+          params.parse(request.params).workspaceId,
+          request.body,
+          context,
+        ),
+      ),
+    );
+  app.get(
+    base + "/crawl-jobs/:id",
+    {
+      onRequest: protect(),
+      ...options(
+        "getOrganizationDocumentationJob",
+        documentationCrawlJobSchema,
+        undefined,
+        true,
+      ),
+    },
+    safe((request, _reply, context) => {
+      const { workspaceId, id } = resource.parse(request.params);
+      return service.crawlStatus(
+        protectedSession(request),
+        workspaceId,
+        id,
+        context,
+      );
+    }),
+  );
   if (service.publicCrawlingAvailable)
     app.post(
       base + "/crawl",

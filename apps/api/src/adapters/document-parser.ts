@@ -135,6 +135,23 @@ export async function extractDocument(
     node.remove();
   const root = document.querySelector("main,article") || document.body;
   for (const node of root.querySelectorAll("nav,footer")) node.remove();
+  // Link-dense navigation containers otherwise dominate retrieval on exported docs.
+  // Preserve headings and short linked instructions in the actual article.
+  for (const node of root.querySelectorAll("ul,ol,div,section")) {
+    if (node.querySelector("h1,h2,h3,h4,h5,h6") || node.children.length < 4)
+      continue;
+    const text = (node.textContent || "").trim();
+    const linked = [...node.querySelectorAll("a")].reduce(
+      (size, link) => size + (link.textContent || "").trim().length,
+      0,
+    );
+    if (
+      text.length &&
+      linked / text.length > 0.8 &&
+      text.length / node.outerHTML.length < 0.35
+    )
+      node.remove();
+  }
   for (const heading of root.querySelectorAll("h1,h2,h3,h4,h5,h6"))
     heading.textContent =
       "\n\n" +

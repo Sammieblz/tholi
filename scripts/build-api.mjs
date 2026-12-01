@@ -26,6 +26,7 @@ await build({
     "apps/api/src/model-evaluation.ts",
     "apps/api/src/provider-egress.ts",
     "apps/api/src/document-converter.ts",
+    "apps/api/src/document-renderer.ts",
     {
       in: "apps/api/src/adapters/public-documentation-fetcher.ts",
       out: "public-documentation-fetcher",

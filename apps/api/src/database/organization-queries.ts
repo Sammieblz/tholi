@@ -1,8 +1,8 @@
-import { randomUUID } from "node:crypto";
 import { appendSecurityAudit } from "./audit";
 import type { PoolClient } from "pg";
 import {
   organizationDigest,
+  organizationSourceMetadata,
   type OrganizationStore,
 } from "../application/organization";
 import { RepositoryError, type RepositoryScope } from "./contracts";
@@ -11,11 +11,14 @@ import {
   ORGANIZATION_LIMITS,
   organizationWorkflowSchema,
   knowledgeSourceSchema,
+  publicDocumentationCrawlSchema,
+  documentationCrawlJobSchema,
   type OrganizationWorkflow,
   type OrganizationWorkflowDraft,
   type OrganizationWorkflowAction,
   type DocumentaryBundle,
 } from "../../../../packages/navigation-core/contracts-organization";
+import { initialCrawlCheckpoint } from "../application/documentation-crawl";
 
 function conflict(): never {
   throw new RepositoryError(
@@ -36,6 +39,42 @@ export class ScopedOrganization implements OrganizationStore {
     private client: Pick<PoolClient, "query">,
     private scope: RepositoryScope,
   ) {}
+  async createCrawl(
+    id: string,
+    input: Parameters<OrganizationStore["createCrawl"]>[1],
+  ) {
+    await this.client.query(
+      "INSERT INTO tholi.organization_crawls(workspace_id,id,account_id,input,checkpoint) VALUES($1,$2,$3,$4,$5)",
+      [
+        this.scope.workspaceId,
+        id,
+        this.scope.accountId,
+        input,
+        initialCrawlCheckpoint(input.url),
+      ],
+    );
+  }
+  async crawl(id: string) {
+    const result = await this.client.query(
+      `SELECT c.input,c.checkpoint,c.source_ids,j.status FROM tholi.organization_crawls c
+      JOIN tholi.jobs j ON j.workspace_id=c.workspace_id AND j.id=c.id
+      WHERE c.workspace_id=$1 AND c.id=$2 AND c.account_id=$3 AND c.expires_at>clock_timestamp()`,
+      [this.scope.workspaceId, id, this.scope.accountId],
+    );
+    const row = result.rows[0];
+    if (!row) return;
+    return {
+      input: publicDocumentationCrawlSchema.parse(row.input),
+      result: documentationCrawlJobSchema.parse({
+        id,
+        status: row.status,
+        visited: row.checkpoint.visited.length,
+        pages: row.checkpoint.pages,
+        skipped: row.checkpoint.skipped,
+        sourceIds: row.source_ids,
+      }),
+    };
+  }
   async policy() {
     const result = await this.client.query(
       "SELECT revision::text,policy FROM tholi.organization_policies WHERE workspace_id=$1",
@@ -345,48 +384,12 @@ export class ScopedOrganization implements OrganizationStore {
     input: Parameters<OrganizationStore["saveSource"]>[0],
     chunks: string[],
   ) {
-    const digest = organizationDigest(chunks);
-    const previous = await this.client.query(
-      "SELECT metadata FROM tholi.organization_knowledge_sources WHERE workspace_id=$1 AND metadata->>'origin'=$2 AND metadata->>'title'=$3 AND metadata->>'sha256'=$4 AND metadata->>'sourceUrl' IS NOT DISTINCT FROM $5 AND deleted_at IS NULL AND expires_at>clock_timestamp() LIMIT 1",
-      [
-        this.scope.workspaceId,
-        input.origin,
-        input.title,
-        digest,
-        input.sourceUrl ?? null,
-      ],
+    const metadata = organizationSourceMetadata(input, chunks);
+    const result = await this.client.query(
+      "SELECT tholi.store_organization_source($1,$2,$3) AS metadata",
+      [this.scope.workspaceId, metadata, JSON.stringify(chunks)],
     );
-    if (previous.rows[0])
-      return knowledgeSourceSchema.parse(previous.rows[0].metadata);
-    const count = await this.client.query(
-      "SELECT count(*)::int AS count,COALESCE(sum(pg_column_size(chunks)),0)::int AS bytes FROM tholi.organization_knowledge_sources WHERE workspace_id=$1 AND deleted_at IS NULL",
-      [this.scope.workspaceId],
-    );
-    if (
-      count.rows[0].count >= ORGANIZATION_LIMITS.sources ||
-      count.rows[0].bytes + Buffer.byteLength(JSON.stringify(chunks)) >
-        10 * 1024 * 1024
-    )
-      throw new RepositoryError(
-        "RATE_LIMITED",
-        "The organization source limit was reached.",
-      );
-    const metadata = knowledgeSourceSchema.parse({
-      id: randomUUID(),
-      revision: "1",
-      title: input.title,
-      origin: input.origin,
-      ...(input.sourceUrl ? { sourceUrl: input.sourceUrl } : {}),
-      sha256: digest,
-      observedAt: new Date().toISOString(),
-      chunks: chunks.length,
-    });
-    await this.client.query(
-      "INSERT INTO tholi.organization_knowledge_sources(workspace_id,id,revision,metadata,chunks) VALUES ($1,$2,1,$3,$4)",
-      [this.scope.workspaceId, metadata.id, metadata, JSON.stringify(chunks)],
-    );
-    await this.audit("organization.source.changed", metadata.id);
-    return metadata;
+    return knowledgeSourceSchema.parse(result.rows[0].metadata);
   }
   async source(id: string) {
     const result = await this.client.query(
