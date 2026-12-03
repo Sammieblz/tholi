@@ -1,5 +1,10 @@
 # Testing and CI
 
+The [governed navigation pilot record](navigation-pilot-validation.md) tracks
+perception, scoped organization guidance, durable documentation import, team
+administration and cross-platform compatibility. It distinguishes implemented
+software and automated checks from hardware qualification and customer evidence.
+
 The opt-in [perception comparison protocol](perception-comparison.md) owns the
 fixed Local/structured/multimodal experiment for #43. Its fake calibration checks
 and explicit live-data/spending gate remain separate from deterministic PR checks

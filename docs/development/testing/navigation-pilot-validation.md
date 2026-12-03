@@ -1,6 +1,6 @@
 # Navigation pilot implementation validation
 
-This record covers the November 30, 2026 implementation work. Website version
+This record covers the November 30 and December 3, 2026 implementation work. Website version
 0.1.1 and extension/API version 0.11.0 are retained.
 
 ## Implementation ownership
@@ -32,9 +32,72 @@ This record covers the November 30, 2026 implementation work. Website version
   The focused rerun passed. Fresh full-cohort evidence is required for the final
   implementation.
 
-The final gate, container run and native reports will be appended after they
-complete. Historical November 23 and November 27 results retain their original
-source provenance.
+## Completed November 30 checks
+
+The complete `test:ci` run `2c58964a-209b-4599-815d-46d13a794349` passed
+typecheck, the production build, immutable build preparation, 1,402 unit checks,
+and the core, integration, Firefox and website UI groups. Its timing record is
+`output/qa/timing-ci-all.json`; later runs can replace that working report.
+
+The separate local stack `tholi-smoke-mx3y4th9-01f77ac0` passed against the
+working tree at `b9da21e2`. This included real PostgreSQL migrations and crawl
+lease recovery, website registration and verification, account and private-data
+workflows in both browsers, nine VM portability checks and ten replica
+resilience checks. Live Gemini stayed disabled. Owned containers and volumes
+were removed. The report records its dirty working tree explicitly.
+
+[GitHub run 46543677714](https://github.com/Sammieblz/tholi/actions/runs/46543677714)
+passed every job for committed revision `b9da21e2`, including the container
+cohort and native Chrome/Firefox checks on macOS 15 and 26, each on arm64 and
+Intel. These results supersede the earlier failing attempts for that combined
+implementation; they do not relabel historical PR reports.
+
+## December 3 knowledge-profile correction
+
+The actual optional profile revealed that the public documentation fetcher
+exited without listening. Esbuild had shared its adapter with the API and moved
+the adapter's main-module guard into a chunk. A dedicated executable bootstrap
+now owns startup. The generated `public-documentation-fetcher.js` filename is
+unchanged. A regression executes the built bootstrap and checks its real HTTP
+readiness endpoint on an isolated test port.
+
+The converter and fetcher temporary mounts now each use one complete tmpfs
+specification. The resolved Compose inspector checks explicit extraction
+isolation, resource limits, credential exclusion and the fetcher's sole public
+egress exception. Default cloud-free inspection still rejects that exception.
+The focused crawler and stack-policy suites passed 39 checks, and TypeScript
+passed.
+
+`output/qa/pilot-knowledge-20261203/report.json` records successful actual
+converter, fetcher and renderer startup, HTML extraction, synthetic JavaScript
+rendering and private-destination denial. The probe reused exact local image
+IDs, sent no external documentation requests and removed its owned project.
+It is Linux-container evidence on the Windows development host, separate from
+native browser evidence.
+
+The installed Windows Chrome and Firefox legacy scenarios also passed on
+December 3. They cover jQuery widgets, full reloads, granted frames and blocked
+opaque postbacks. The current implementation has seven sequential PRs,
+[#99](https://github.com/Sammieblz/tholi/pull/99) through
+[#105](https://github.com/Sammieblz/tholi/pull/105). The final PR includes the
+combined runtime and CI corrections. Earlier PR checks retain their original
+outcomes until their branches receive those corrections.
+
+Historical November 23 and November 27 results retain their original source
+provenance. The final correction requires its own full PR gate; the earlier
+green run alone does not certify the new bootstrap.
+
+## Navigating the implementation
+
+The local Graphify/Obsidian map starts at
+`graphify-out/pilot/obsidian/Start here.md`. `Overview.canvas` shows the seven
+stages, their owners and evidence gates; `Pilot.canvas` includes source files.
+The graph is an index of reviewed ownership, not an automated quality claim.
+
+Run `graphify-out/pilot-map.py --check` with the existing pinned Graphify Python
+to compare only the mapped file hashes and Git state. Review changed owners
+and refresh saved GitHub results before updating completion claims. The older
+October maps retain their original source snapshots.
 
 ## Qualification and external evidence
 

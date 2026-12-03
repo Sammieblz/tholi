@@ -5,7 +5,10 @@ export interface LocalStackInspection {
   ports: { service: string; host: string; published: number; target: number }[];
   networks: string[];
 }
-export function inspectLocalStack(config: unknown): LocalStackInspection;
+export function inspectLocalStack(
+  config: unknown,
+  options?: { knowledge?: boolean },
+): LocalStackInspection;
 export function assertOwnedSmokeProject(
   project: string,
   allocatedProject: string,

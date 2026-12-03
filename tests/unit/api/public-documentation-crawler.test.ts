@@ -1,4 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { spawn } from "node:child_process";
+import { resolve } from "node:path";
+import { once } from "node:events";
 import {
   createPublicDocumentationCrawler,
   createPublicDocumentationResourceFetcher,
@@ -17,6 +20,50 @@ const input = publicDocumentationCrawlSchema.parse({
 });
 
 describe("bounded public documentation discovery", () => {
+  it("starts the built fetcher executable even when its HTTP adapter is shared with the API", async () => {
+    // Substitute only the listener address so the real bootstrap cannot bind a
+    // developer's service port. The production bundle and main-module guard run.
+    const child = spawn(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `
+      import { Server } from 'node:http';
+      import { pathToFileURL } from 'node:url';
+      const listen = Server.prototype.listen;
+      Server.prototype.listen = function () {
+        return listen.call(this, {host:'127.0.0.1',port:0}, () => process.send({port:this.address().port}));
+      };
+      await import(pathToFileURL(process.argv[1]).href);
+    `,
+        resolve("apps/api/dist/public-documentation-fetcher.js"),
+      ],
+      { stdio: ["ignore", "ignore", "ignore", "ipc"] },
+    );
+    try {
+      const port = await new Promise<number>((done, reject) => {
+        child.once("message", (message) =>
+          done((message as { port: number }).port),
+        );
+        child.once("error", reject);
+        child.once("exit", () =>
+          reject(new Error("The built fetcher exited before listening.")),
+        );
+      });
+      const response = await fetch(`http://127.0.0.1:${port}/health/ready`, {
+        signal: AbortSignal.timeout(2000),
+      });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ ready: true });
+    } finally {
+      if (child.exitCode === null && child.signalCode === null) {
+        const exited = once(child, "exit");
+        child.kill();
+        await exited;
+      }
+    }
+  });
   it("applies fresh robots rules to renderer resources and blocks encoded traversal before fetching", async () => {
     const requested: string[] = [];
     const resource = createPublicDocumentationResourceFetcher(async (url) => {

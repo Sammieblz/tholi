@@ -377,8 +377,10 @@ This profile enables document conversion and the public crawler only for the
 local development identity service. The API stays on internal networks. A
 separate, resource-limited fetcher is the only service attached to an outbound
 network; it accepts bounded HTTPS requests and rejects private or special IP
-destinations, cross-origin redirects, paths outside the requested documentation
-section and pages disallowed by `robots.txt`. It does not use browser cookies,
+destinations, cross-origin redirects, documentation pages outside the requested
+section and pages disallowed by `robots.txt`. Renderer scripts and styles may
+come from other public paths on the same origin, subject to fresh robots checks.
+It does not use browser cookies,
 sign in to applications or fetch authenticated company records. The import
 stores at most eight extracted pages as organization sources. Administrators
 must approve the exact application origin before importing.

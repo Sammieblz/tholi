@@ -34,7 +34,7 @@ function canonical(value) {
 }
 
 /** Validate Compose's resolved JSON model, without printing environment values. */
-export function inspectLocalStack(config) {
+export function inspectLocalStack(config, { knowledge = false } = {}) {
   requirePolicy(config && typeof config === "object", "missing Compose model.");
   const services = config.services || {};
   const networks = config.networks || {};
@@ -51,7 +51,15 @@ export function inspectLocalStack(config) {
     ),
     "navigation transport requires an explicit true or false setting and the fake provider.",
   );
-  for (const name of ["api", "worker"]) {
+  const extraction = [
+    "document-converter",
+    "public-doc-fetcher",
+    "document-renderer",
+  ];
+  if (knowledge)
+    for (const name of extraction)
+      requirePolicy(services[name], `missing ${name} service.`);
+  for (const name of ["api", "worker", ...(knowledge ? extraction : [])]) {
     const service = services[name];
     if (service.environment?.THOLI_OBSERVABILITY_ENABLED === "true")
       requirePolicy(
@@ -79,16 +87,70 @@ export function inspectLocalStack(config) {
       ),
       `${name} must disallow gaining new privileges.`,
     );
+    if (extraction.includes(name)) {
+      const expectedNetworks = {
+        "document-converter": ["extraction"],
+        "public-doc-fetcher": ["public-crawl-internal", "public-crawl-egress"],
+        "document-renderer": ["rendering", "public-crawl-internal"],
+      }[name];
+      requirePolicy(
+        Object.keys(service.networks || {}).length ===
+          expectedNetworks.length &&
+          expectedNetworks.every(
+            (network) => service.networks[network] !== undefined,
+          ),
+        `${name} must remain inside its extraction trust boundary.`,
+      );
+      requirePolicy(
+        Number(service.mem_limit) > 0 &&
+          Number(service.mem_limit) <= 512 * 1024 * 1024 &&
+          Number(service.pids_limit) > 0 &&
+          Number(service.pids_limit) <= 128,
+        `${name} needs bounded memory and process limits.`,
+      );
+      requirePolicy(
+        !service.volumes?.length &&
+          service.tmpfs?.length === 1 &&
+          /^\/tmp:/.test(service.tmpfs[0]) &&
+          /(?:^|,)noexec(?:,|$)/.test(service.tmpfs[0]) &&
+          /(?:^|,)nosuid(?:,|$)/.test(service.tmpfs[0]),
+        `${name} requires only its protected disposable tmpfs.`,
+      );
+      requirePolicy(
+        Object.keys(service.environment || {}).every((key) =>
+          ["NODE_ENV", "NODE_OPTIONS", "PLAYWRIGHT_BROWSERS_PATH"].includes(
+            key,
+          ),
+        ),
+        `${name} must not receive application credentials.`,
+      );
+    }
   }
   const worker = services.worker;
+  if (knowledge)
+    for (const [key, value] of Object.entries({
+      THOLI_DOCUMENT_CONVERTER_ORIGIN: "http://document-converter:8796",
+      THOLI_PUBLIC_DOCUMENTATION_FETCHER_ORIGIN:
+        "http://public-doc-fetcher:8797",
+      THOLI_PUBLIC_DOCUMENTATION_CRAWLING: "true",
+      THOLI_DOCUMENTATION_RENDERER_ORIGIN: "http://document-renderer:8798",
+    }))
+      requirePolicy(
+        worker.environment?.[key] === value,
+        "documentation worker destinations must use the isolated services.",
+      );
   requirePolicy(
     worker.image === api.image,
     "worker and API must use the same application image.",
   );
   requirePolicy(
-    Object.keys(worker.networks || {}).length === 2 &&
+    Object.keys(worker.networks || {}).length === (knowledge ? 5 : 2) &&
       worker.networks.database !== undefined &&
-      worker.networks.application !== undefined,
+      worker.networks.application !== undefined &&
+      (!knowledge ||
+        ["extraction", "public-crawl-internal", "rendering"].every(
+          (network) => worker.networks[network] !== undefined,
+        )),
     "worker requires private database and mail/storage application networks.",
   );
   requirePolicy(
@@ -104,6 +166,13 @@ export function inspectLocalStack(config) {
           "THOLI_OTLP_ENDPOINT",
           "THOLI_OTLP_ALLOW_LOCAL",
         ].includes(key) ||
+        (knowledge &&
+          [
+            "THOLI_DOCUMENT_CONVERTER_ORIGIN",
+            "THOLI_PUBLIC_DOCUMENTATION_FETCHER_ORIGIN",
+            "THOLI_PUBLIC_DOCUMENTATION_CRAWLING",
+            "THOLI_DOCUMENTATION_RENDERER_ORIGIN",
+          ].includes(key)) ||
         ["THOLI_WORKER_", "THOLI_OBJECT_", "THOLI_SMTP_"].some((prefix) =>
           key.startsWith(prefix),
         ),
@@ -128,7 +197,11 @@ export function inspectLocalStack(config) {
       `${name} must keep project-scoped container names.`,
     );
     requirePolicy(
-      service.build || /^(?:.+@)?sha256:[a-f0-9]{64}$/.test(service.image || ""),
+      service.build ||
+        /^(?:.+@)?sha256:[a-f0-9]{64}$/.test(service.image || "") ||
+        (knowledge &&
+          ["document-converter", "public-doc-fetcher"].includes(name) &&
+          service.image === api.image),
       `${name} image must use an immutable digest.`,
     );
     images[name] = service.image || "local-build";
@@ -142,7 +215,10 @@ export function inspectLocalStack(config) {
         networks[network] &&
           !networks[network].external &&
           (networks[network]?.internal === true ||
-            (name === "gateway" && network === "ingress")),
+            (name === "gateway" && network === "ingress") ||
+            (knowledge &&
+              name === "public-doc-fetcher" &&
+              network === "public-crawl-egress")),
         `${name} cannot join an external-egress network.`,
       );
     if (name === "gateway")

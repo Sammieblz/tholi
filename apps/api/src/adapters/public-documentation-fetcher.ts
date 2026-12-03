@@ -7,7 +7,6 @@ import {
   publicDocumentationCrawlSchema,
 } from "../../../../packages/navigation-core/contracts-organization";
 import type { PublicDocumentationCrawler } from "../application/organization";
-import { isMainModule } from "../runtime";
 import {
   createPublicDocumentationCrawler,
   createPublicDocumentationResourceFetcher,
@@ -207,11 +206,4 @@ export function createRemotePublicDocumentationCrawler(
           64 * 1024,
       ),
   };
-}
-
-if (isMainModule(import.meta.url)) {
-  const server = createPublicDocumentationFetcherServer();
-  server.listen(8797, "0.0.0.0");
-  for (const signal of ["SIGTERM", "SIGINT"] as const)
-    process.once(signal, () => server.close());
 }

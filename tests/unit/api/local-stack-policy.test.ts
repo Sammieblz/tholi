@@ -214,6 +214,69 @@ test("explicit local navigation transport remains fake and needs a boolean setti
   }
 });
 
+test("explicit knowledge extraction confines public egress and rejects malformed tmpfs or credential injection", () => {
+  const config = composeModel();
+  const extraction = Object.fromEntries(
+    [
+      ["document-converter", ["extraction"]],
+      ["public-doc-fetcher", ["public-crawl-internal", "public-crawl-egress"]],
+      ["document-renderer", ["rendering", "public-crawl-internal"]],
+    ].map(([name, networks]) => [
+      name,
+      {
+        ...structuredClone(config.services.api),
+        networks: Object.fromEntries(
+          (networks as string[]).map((network) => [network, null]),
+        ),
+        mem_limit: 256 * 1024 * 1024,
+        pids_limit: 64,
+        tmpfs: ["/tmp:rw,noexec,nosuid,size=16m,mode=1777"],
+      },
+    ]),
+  );
+  Object.assign(config.services, extraction);
+  for (const network of [
+    "extraction",
+    "public-crawl-internal",
+    "rendering",
+    "public-crawl-egress",
+  ])
+    Object.assign(config.networks, {
+      [network]: {
+        internal: network !== "public-crawl-egress",
+        external: false,
+      },
+    });
+  Object.assign(config.services.worker.networks, {
+    extraction: null,
+    "public-crawl-internal": null,
+    rendering: null,
+  });
+  Object.assign(config.services.worker.environment, {
+    THOLI_DOCUMENT_CONVERTER_ORIGIN: "http://document-converter:8796",
+    THOLI_PUBLIC_DOCUMENTATION_FETCHER_ORIGIN: "http://public-doc-fetcher:8797",
+    THOLI_PUBLIC_DOCUMENTATION_CRAWLING: "true",
+    THOLI_DOCUMENTATION_RENDERER_ORIGIN: "http://document-renderer:8798",
+  });
+  expect(() => inspectLocalStack(config)).toThrow();
+  expect(inspectLocalStack(config, { knowledge: true }).services).toContain(
+    "document-renderer",
+  );
+  const renderer = extraction["document-renderer"];
+  renderer.tmpfs = ["/tmp:rw", "noexec", "nosuid"];
+  expect(() => inspectLocalStack(config, { knowledge: true })).toThrow("tmpfs");
+  renderer.tmpfs = ["/tmp:rw,noexec,nosuid,size=16m,mode=1777"];
+  renderer.environment.THOLI_DATABASE_URL = "postgresql://synthetic.invalid";
+  expect(() => inspectLocalStack(config, { knowledge: true })).toThrow(
+    "credentials",
+  );
+  delete renderer.environment.THOLI_DATABASE_URL;
+  renderer.networks["public-crawl-egress"] = null;
+  expect(() => inspectLocalStack(config, { knowledge: true })).toThrow(
+    "trust boundary",
+  );
+});
+
 test("prepared local runtime images accept only full immutable IDs without a source build", () => {
   const config = composeModel();
   const image = "sha256:" + "c".repeat(64);
