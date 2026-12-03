@@ -66,7 +66,12 @@ specification. The resolved Compose inspector checks explicit extraction
 isolation, resource limits, credential exclusion and the fetcher's sole public
 egress exception. Default cloud-free inspection still rejects that exception.
 The focused crawler and stack-policy suites passed 39 checks, and TypeScript
-passed.
+passed. A later full local attempt exposed a test-harness deadline mismatch:
+two cold document-conversion workers shared Vitest's default five-second test
+deadline, while each production worker already had its own ten-second bound.
+PDF and DOCX now have separate cases, each with an eleven-second client deadline
+and a twelve-second harness deadline. The production worker limits are unchanged.
+The resulting three focused suites passed all 44 checks.
 
 `output/qa/pilot-knowledge-20261203/report.json` records successful actual
 converter, fetcher and renderer startup, HTML extraction, synthetic JavaScript
@@ -84,8 +89,10 @@ combined runtime and CI corrections. Earlier PR checks retain their original
 outcomes until their branches receive those corrections.
 
 Historical November 23 and November 27 results retain their original source
-provenance. The final correction requires its own full PR gate; the earlier
-green run alone does not certify the new bootstrap.
+provenance. The final correction's gate is the required `validate` job on
+[integration PR #105](https://github.com/Sammieblz/tholi/pull/105). The earlier
+green run alone does not certify the new bootstrap. PRs #99 through #104 retain
+the staged review history; #105 targets main with the combined implementation.
 
 ## Navigating the implementation
 

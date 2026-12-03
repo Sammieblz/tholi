@@ -17,46 +17,52 @@ import { resolve } from "node:path";
 import type { Server } from "node:http";
 afterEach(() => vi.restoreAllMocks());
 
-it("extracts synthetic PDF and DOCX content without provider requests", async () => {
-  // Exercise the actual isolated entrypoint. Transforming PDF.js through the
-  // test runner is neither the production worker nor its resource boundary.
-  const module = await import(
-    /* @vite-ignore */ pathToFileURL(
-      resolve("apps/api/dist/document-converter.js"),
-    ).href
-  );
-  const server: Server = module.createDocumentConverter();
-  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
-  const address = server.address();
-  if (!address || typeof address === "string")
-    throw new Error("Converter did not bind its test port.");
-  const transport = globalThis.fetch;
-  const calls = vi
-    .spyOn(globalThis, "fetch")
-    .mockImplementation((input, init) => {
-      if (String(input) !== `http://127.0.0.1:${address.port}/extract`)
-        throw new Error("EXTERNAL_NETWORK_DISABLED");
-      return transport(input, init);
-    });
-  try {
-    for (const [format, bytes, expected] of [
-      ["pdf", textPdf(), "Review repository visibility"],
-      ["docx", textDocx(), "Choose New repository"],
-    ] as const) {
+it.each([
+  ["pdf", textPdf(), "Review repository visibility"],
+  ["docx", textDocx(), "Choose New repository"],
+] as const)(
+  "extracts synthetic %s content without provider requests",
+  async (format, bytes, expected) => {
+    // Exercise the actual isolated entrypoint. Transforming PDF.js through the
+    // test runner is neither the production worker nor its resource boundary.
+    const module = await import(
+      /* @vite-ignore */ pathToFileURL(
+        resolve("apps/api/dist/document-converter.js"),
+      ).href
+    );
+    const server: Server = module.createDocumentConverter();
+    await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+    const address = server.address();
+    if (!address || typeof address === "string")
+      throw new Error("Converter did not bind its test port.");
+    const transport = globalThis.fetch;
+    const calls = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation((input, init) => {
+        if (String(input) !== `http://127.0.0.1:${address.port}/extract`)
+          throw new Error("EXTERNAL_NETWORK_DISABLED");
+        return transport(input, init);
+      });
+    try {
       const response = await fetch(`http://127.0.0.1:${address.port}/extract`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ format, base64: bytes.toString("base64") }),
+        signal: AbortSignal.timeout(11000),
       });
       expect(response.status).toBe(200);
       expect((await response.json()).text).toContain(expected);
+      expect(calls).toHaveBeenCalledTimes(1);
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((done) => server.close(() => done()));
     }
-    expect(calls).toHaveBeenCalledTimes(2);
-  } finally {
-    server.closeAllConnections();
-    await new Promise<void>((done) => server.close(() => done()));
-  }
-});
+    // Each real converter worker already has a ten-second production deadline.
+    // Give that boundary time to report, rather than timing out two cold workers
+    // under Vitest's unrelated five-second default.
+  },
+  12000,
+);
 it("keeps authored HTML headings while dropping active, hidden and form content", async () => {
   const html =
     '<html><body><nav>NOISY_NAV</nav><main><h1>Repository help</h1><p>Review visibility.</p><script>PRIVATE_SCRIPT</script><input value="PRIVATE_FIELD"><div hidden>PRIVATE_HIDDEN</div><footer>NOISY_FOOTER</footer></main></body></html>';

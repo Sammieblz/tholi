@@ -634,3 +634,23 @@ hardware qualification passes.
 
 Current results and remaining acceptance are recorded in
 [the pilot validation record](../development/testing/navigation-pilot-validation.md).
+
+### Integration delivery, December 3, 2026
+
+[PR #105](https://github.com/Sammieblz/tholi/pull/105) brings the seven staged
+changes together against main. Actual knowledge-profile startup exposed and
+verified corrections to the fetcher bootstrap and extraction tmpfs mounts.
+The validation record separates the complete earlier combined checks from the
+final correction's gate and the installed Windows legacy-browser checks.
+
+The pilot reuses the deployment's configured OIDC issuer and explicit workspace
+membership. Organization policy cannot add an identity provider or infer
+membership from an email domain. An operator can configure federation at the
+existing identity provider; production organization identity rollout remains
+part of deployment approval.
+
+The packaged Local baseline is retained. Optional language/vision promotion,
+baseline-to-candidate quality comparison, live-provider and customer outcomes,
+native store permission prompts and manual screen-reader acceptance remain
+evidence gates. Implemented pilot controls do not establish production or beta
+qualification, and do not authorize deployment, packaging or store publication.
