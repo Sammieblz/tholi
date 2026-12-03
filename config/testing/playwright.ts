@@ -84,7 +84,7 @@ const projects: Project[] = [
 if (browserGroup === "platform")
   projects.push(
     project("platform-chrome", "platform", "extension/branded", {
-      grep: /chrome loads the built Chromium target|chrome customer-funded guidance and private learning/,
+      grep: /chrome loads the built Chromium target|chrome customer-funded guidance and private learning|chrome legacy application perception/,
       timeout: 120_000,
       use: { trace: "off", screenshot: "off", video: "off" },
     }),
@@ -110,10 +110,11 @@ if (browserGroup === "identity-web")
   for (const browserName of ["chromium", "firefox"] as const)
     projects.push(
       project(`identity-web-${browserName}`, "identity-web", "identity", {
-        testMatch: "web.spec.ts",
+        testMatch: ["web.spec.ts", "team-workspace.spec.ts"],
         timeout: 300_000,
         use: {
           browserName,
+          baseURL: `http://127.0.0.1:${port}`,
           actionTimeout: 15_000,
           navigationTimeout: 30_000,
           trace: "off",
