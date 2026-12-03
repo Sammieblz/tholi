@@ -102,6 +102,12 @@ for (const target of ["chromium", "firefox"] as const) {
         expect(proof.maskCount).toBeGreaterThanOrEqual(proof.privateRectCount);
         expect(proof.identityMatched).toBe(true);
         expect(proof.bounded).toBe(true);
+        expect(
+          proof.ocrWorkingPixels.width * proof.ocrWorkingPixels.height,
+          "OCR work is bounded by the CSS layout area rather than Retina backing pixels",
+        ).toBeLessThanOrEqual(
+          Math.floor(proof.layoutWidth * proof.layoutHeight),
+        );
         expect(proof.exactStylesRestored).toBe(true);
         for (const pixels of [proof.color, proof.crop, proof.ocr]) {
           expect(pixels.checkedPrivatePixels).toBeGreaterThan(0);

@@ -94,7 +94,7 @@ provenance. The final correction's gate is the required `validate` job on
 green run alone does not certify the new bootstrap. PRs #99 through #104 retain
 the staged review history; #105 targets main with the combined implementation.
 
-## Navigating the implementation
+## Final integration regressions
 
 The final integration review also reproduced two regressions before correcting
 them: an extraction failure followed by a short rendered document caused two
@@ -104,6 +104,32 @@ render fallback, and grounded proposals retain the admitted development usage
 identity. Permanent checks cover single rendering and settlement through the
 existing quota owner. All 21 focused checks passed. The final combined PR gate
 remains the authority for merging these corrections.
+
+Native run `47201879566` reproduced the macOS 15 arm64 cold-OCR deadline
+in both attempts, while the separate native masking/zoom proofs passed. A
+working-image regression also demonstrated more than three million OCR pixels
+for layouts containing about 1.2 to 1.35 million CSS pixels. OCR preparation now
+bounds its derivative by the CSS layout area after masking the native source.
+Color navigation images keep their separate profile and original provenance.
+Capture, OCR and worker deadlines are unchanged.
+
+The existing frozen light/dark fixture passed real offline recognition at 1x
+and 2x, including confidence, privacy and CSS-coordinate checks. Installed
+Firefox passed the Retina pixel checks and cold recognition of public text.
+The Windows Chrome probe refused a zoom-1.25 capture after 1.015 to 1.089
+seconds, before OCR preparation, at its unchanged one-second suppression
+lease. That result is retained as a failed capture check, not passing Retina
+Chrome evidence. The final native matrix must qualify the correction.
+
+The same hosted run passed immutable backend runtime, PostgreSQL, identity,
+VM and replica checks. Its scan reported one CRITICAL and 24 HIGH Debian
+package findings, without fixed versions reported for those rows. Production
+image promotion remains blocked pending vulnerability triage. Runtime
+validation does not establish exploitability, vulnerability clearance or a
+waiver. Its original candidate and scan records retain run ID
+`47201879566-1` and their tested image identity.
+
+## Navigating the implementation
 
 The local Graphify/Obsidian map starts at
 `graphify-out/pilot/obsidian/Start here.md`. `Overview.canvas` shows the seven

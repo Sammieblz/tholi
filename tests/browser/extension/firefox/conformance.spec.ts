@@ -520,8 +520,16 @@ test("Firefox uses native document identity, local planning and independently ve
         try {
           const id = crypto.randomUUID();
           const result: any = await new Promise((resolve, reject) => {
+            let ready = false;
             const timer = setTimeout(
-              () => reject(Error("Masked capture OCR deadline")),
+              () =>
+                reject(
+                  Error(
+                    "Masked capture OCR deadline (worker " +
+                      (ready ? "ready" : "starting") +
+                      ")",
+                  ),
+                ),
               30000,
             );
             worker.onerror = (event) => {
@@ -529,6 +537,7 @@ test("Firefox uses native document identity, local planning and independently ve
               reject(Error(event.message));
             };
             worker.onmessage = ({ data }) => {
+              if (data.type === "LOCAL_WORKER_READY") ready = true;
               if (data.id === id) {
                 clearTimeout(timer);
                 data.error ? reject(Error(data.error)) : resolve(data.value);
@@ -561,6 +570,10 @@ test("Firefox uses native document identity, local planning and independently ve
             metadata,
             png: image.startsWith("data:image/png;base64,"),
             leaked: JSON.stringify(result).includes("SENTINEL"),
+            recognizedPublicText: result.regions.some(
+              (region: { text: string }) =>
+                /appearance|search|large/i.test(region.text),
+            ),
           };
         } finally {
           worker.terminate();
@@ -610,6 +623,7 @@ test("Firefox uses native document identity, local planning and independently ve
     expect(capture.metadata.masks.length).toBeGreaterThan(0);
     expect(JSON.stringify(capture)).not.toContain("SENTINEL");
     expect(capture.leaked).toBe(false);
+    expect(capture.recognizedPublicText).toBe(true);
     await app.site(() => document.title);
     await info.attach("firefox-masked-capture", {
       body: Buffer.from(
