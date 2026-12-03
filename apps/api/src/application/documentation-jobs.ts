@@ -95,17 +95,13 @@ export function createDocumentationJobHandler(
               text = await extract(step.page.html);
             } catch {
               signal.throwIfAborted();
-              if (renderer) {
-                await store.read(lease);
-                const html = await renderer.render(step.page, signal);
-                text = await extract(html);
-              }
             }
             if (
               renderer &&
-              text &&
-              text.length < 120 &&
-              /<script\b/i.test(step.page.html)
+              (text === undefined ||
+                (text &&
+                  text.length < 120 &&
+                  /<script\b/i.test(step.page.html)))
             ) {
               await store.read(lease);
               text = await extract(await renderer.render(step.page, signal));

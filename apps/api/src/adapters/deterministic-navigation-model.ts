@@ -47,7 +47,6 @@ export function createDeterministicNavigationModel(): NavigationModel {
         : selected;
       return {
         ...base,
-        usage: { ...base.usage, model: "tholi-grounded-local-v1" },
         proposal: grounded
           ? {
               kind: "guide" as const,

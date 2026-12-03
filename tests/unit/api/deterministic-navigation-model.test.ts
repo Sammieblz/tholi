@@ -34,7 +34,7 @@ it("grounds deterministic proposals in the requested control and rejects ambigui
     reference: target.reference,
   });
   expect(result.usage).toMatchObject({
-    model: "tholi-grounded-local-v1",
+    model: "tholi-deterministic-v1",
     totalTokens: 0,
     source: "fake",
   });

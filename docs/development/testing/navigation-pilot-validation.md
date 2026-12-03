@@ -96,6 +96,15 @@ the staged review history; #105 targets main with the combined implementation.
 
 ## Navigating the implementation
 
+The final integration review also reproduced two regressions before correcting
+them: an extraction failure followed by a short rendered document caused two
+renderer invocations, and the opt-in deterministic adapter's usage model did
+not match its existing development accounting policy. The job now shares one
+render fallback, and grounded proposals retain the admitted development usage
+identity. Permanent checks cover single rendering and settlement through the
+existing quota owner. All 21 focused checks passed. The final combined PR gate
+remains the authority for merging these corrections.
+
 The local Graphify/Obsidian map starts at
 `graphify-out/pilot/obsidian/Start here.md`. `Overview.canvas` shows the seven
 stages, their owners and evidence gates; `Pilot.canvas` includes source files.

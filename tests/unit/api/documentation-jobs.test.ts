@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import {
   createDocumentationJobHandler,
   type DocumentationJobState,
@@ -7,6 +7,70 @@ import {
 import { initialCrawlCheckpoint } from "../../../apps/api/src/application/documentation-crawl";
 import { createPublicDocumentationCrawler } from "../../../apps/api/src/adapters/public-documentation-crawler";
 import type { JobLease } from "../../../apps/api/src/application/job-contracts";
+
+it("renders an extraction fallback only once even when its result is short", async () => {
+  const input = {
+    schemaVersion: 1 as const,
+    origin: "https://docs.example.test",
+    url: "https://docs.example.test/docs/",
+  };
+  let state: DocumentationJobState = {
+    input,
+    checkpoint: initialCrawlCheckpoint(input.url),
+    sourceIds: [],
+  };
+  const store: DocumentationJobStore = {
+    async read() {
+      return structuredClone(state);
+    },
+    async checkpoint(_lease, expected, checkpoint, source) {
+      expect(expected).toBe(state.checkpoint.revision);
+      state = {
+        ...state,
+        checkpoint,
+        sourceIds: source ? [source.metadata.id] : [],
+      };
+      return structuredClone(state);
+    },
+    finish: vi.fn(async () => true),
+  };
+  const extract = vi
+    .fn()
+    .mockRejectedValueOnce(Error("NO_STATIC_CONTENT"))
+    .mockResolvedValue("# Settings\n\nOpen account settings.");
+  const render = vi.fn(async () => "<main>Open account settings.</main>");
+  const handler = createDocumentationJobHandler(
+    store,
+    {
+      async crawl() {
+        throw Error("The durable job must advance its checkpoint.");
+      },
+      async advance() {
+        return {
+          checkpoint: {
+            ...state.checkpoint,
+            revision: 1,
+            frontier: [],
+            pages: 1,
+            visited: [input.url],
+          },
+          page: {
+            url: input.url,
+            title: "Settings",
+            html: '<script src="app.js"></script>',
+          },
+        };
+      },
+    },
+    { extract },
+    { render },
+  );
+  await handler.execute({} as JobLease, new AbortController().signal, 1000);
+  expect(render).toHaveBeenCalledOnce();
+  expect(extract).toHaveBeenCalledTimes(2);
+  expect(state.sourceIds).toHaveLength(1);
+  expect(store.finish).toHaveBeenCalledWith(expect.anything(), 1);
+});
 
 it("resumes a committed page after interruption and rechecks authorization before importing", async () => {
   const input = {
