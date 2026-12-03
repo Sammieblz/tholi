@@ -333,6 +333,49 @@ export async function accountResponse(
         : "UNRECOGNIZED_ACCOUNT_ERROR",
   };
 }
+
+/** Capture one actual UI mutation before its surface unmounts and aborts browser buffers. */
+export async function captureWebsiteDeletion<T>(
+  page: Page,
+  url: string,
+  schema: z.ZodType<T>,
+  action: () => Promise<unknown>,
+): Promise<T> {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: unknown) => void;
+  const receipt = new Promise<T>((accept, decline) => {
+    resolve = accept;
+    reject = decline;
+  });
+  const timeout = setTimeout(
+    () => reject(new Error("Website deletion receipt deadline.")),
+    30000,
+  );
+  // Attach rejection handling before dispatch; a rejected response must not become
+  // an unhandled promise while the browser is completing its click.
+  void receipt.catch(() => {});
+  const handler = async (route: import("@playwright/test").Route) => {
+    if (route.request().method() !== "DELETE") return route.continue();
+    try {
+      const response = await route.fetch({ maxRedirects: 0, timeout: 15000 });
+      expect(response.status()).toBe(200);
+      const result = schema.parse(await response.json());
+      await route.fulfill({ response });
+      resolve(result);
+    } catch (failure) {
+      reject(failure);
+      await route.abort().catch(() => {});
+    }
+  };
+  await page.route(url, handler);
+  try {
+    await action();
+    return await receipt;
+  } finally {
+    clearTimeout(timeout);
+    await page.unroute(url, handler);
+  }
+}
 /** Route entry remounts private state; URL/load alone do not establish account readiness. */
 export async function openWebsiteAccountPage(
   page: Page,

@@ -2,15 +2,10 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { parseEnv } from "node:util";
-import {
-  By,
-  Key,
-  until,
-  error as webdriverError,
-  type WebElement,
-} from "selenium-webdriver";
-import firefox from "selenium-webdriver/firefox.js";
+import type { WebElement } from "selenium-webdriver";
 import type chrome from "selenium-webdriver/chrome.js";
+import type firefoxTypes from "selenium-webdriver/firefox.js";
+import { By, Key, until, error as webdriverError, firefox } from "./selenium";
 import { localStackArguments } from "../../scripts/local-stack.mjs";
 import {
   assertOwnedSmokeProject,
@@ -389,7 +384,7 @@ export async function configureNativeAccount(
     );
   await (await accountControl(app, "Save service origin")).click();
   if (needsConsent) {
-    const driver = app.driver as firefox.Driver;
+    const driver = app.driver as firefoxTypes.Driver;
     let stage = "enter-chrome-context";
     try {
       await driver.setContext(firefox.Context.CHROME);
@@ -794,7 +789,7 @@ export async function restartNativeBackground(
   } else {
     const panelUrl = await app.driver.getCurrentUrl();
     await app.driver.get("about:blank");
-    const driver = app.driver as firefox.Driver;
+    const driver = app.driver as firefoxTypes.Driver;
     try {
       await driver.setContext(firefox.Context.CHROME);
       await driver.executeScript(async () => {

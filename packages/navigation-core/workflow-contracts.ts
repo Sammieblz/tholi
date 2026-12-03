@@ -171,6 +171,23 @@ export const workflowGuideSchema = z
             outcome: z.array(z.string().max(160)).max(12).optional(),
             instruction: z.string().max(500),
             context: z.array(z.string().max(100)).max(8).optional(),
+            roles: z
+              .array(
+                z.enum([
+                  "button",
+                  "link",
+                  "textbox",
+                  "combobox",
+                  "tab",
+                  "menuitem",
+                  "checkbox",
+                  "radio",
+                  "switch",
+                ]),
+              )
+              .min(1)
+              .max(9)
+              .optional(),
           })
           .strict(),
       )

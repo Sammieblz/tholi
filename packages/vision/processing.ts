@@ -294,7 +294,13 @@ export async function prepareRecognitionCapture(
     const canvas = derivative(
       source,
       sourcePixels(source),
-      VISION_CAPTURE_LIMITS.maxOcrPixels,
+      // Keep equivalent layouts at the same OCR workload on Retina displays.
+      // Native pixels are already masked; color navigation captures retain their
+      // separate native-resolution profile and coordinate provenance.
+      Math.min(
+        VISION_CAPTURE_LIMITS.maxOcrPixels,
+        Math.max(1, Math.floor(source.viewport.width * source.viewport.height)),
+      ),
     );
     try {
       const context = canvasContext(canvas),

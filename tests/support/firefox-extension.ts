@@ -15,14 +15,15 @@ import {
 } from "./selenium-network";
 import { permissionVariant } from "./permission-variant";
 import { waitForWelcomeInstallation } from "./webdriver-welcome";
-import { Builder, By, until, type WebDriver } from "selenium-webdriver";
-import firefox from "selenium-webdriver/firefox.js";
+import type { WebDriver } from "selenium-webdriver";
+import type firefoxTypes from "selenium-webdriver/firefox.js";
 import { randomUUID } from "node:crypto";
 import {
   installedBrowserBinary,
   nativeBrowserScale,
   resolveBrowserTools,
 } from "./browser-tools";
+import { Builder, By, until, firefox } from "./selenium";
 export function firefoxBinary() {
   return installedBrowserBinary("firefox");
 }
@@ -68,7 +69,7 @@ export async function openFirefoxExtension(
         "--allow-system-access",
       ),
     )
-    .build()) as firefox.Driver;
+    .build()) as firefoxTypes.Driver;
   await registerFirefoxDriver(driver);
   try {
     await setNativeViewport(driver, viewport);
@@ -158,7 +159,7 @@ export type FirefoxApp = Awaited<ReturnType<typeof openFirefoxExtension>>;
 
 /** Pregrant only explicit fixture permissions in the owned disposable Firefox. */
 export async function grantFirefoxFixturePermissions(
-  driver: firefox.Driver,
+  driver: firefoxTypes.Driver,
   permissions: { origins?: string[]; data_collection?: readonly string[] },
 ) {
   await driver.setContext(firefox.Context.CHROME);

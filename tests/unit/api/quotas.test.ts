@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, vi } from "vitest";
 import { createFakeNavigationModel } from "../../../apps/api/src/adapters/fake-navigation-model";
+import { createDeterministicNavigationModel } from "../../../apps/api/src/adapters/deterministic-navigation-model";
 import type {
   NavigationModel,
   ServiceRequestContext,
@@ -410,32 +411,38 @@ async function propose(f: ReturnType<typeof fixture>) {
   return { operation, result };
 }
 
-test("a validated fake proposal settles one development credit once without claiming arrival", async () => {
-  const f = fixture(),
-    infer = vi.spyOn(f.model, "infer"),
-    { operation, result } = await propose(f);
-  await operation.finish(result);
-  await operation.finish({ error: new ModelError("CANCELLED") });
-  expect(infer).toHaveBeenCalledTimes(1);
-  expect(f.tx.reserveInference).toHaveBeenCalledWith({
-    requestId: f.requestId,
-    journeyId: f.input.observation.stamp.journeyId,
-    policyVersion: "fake-development-v1",
-    expiresAt: new Date(f.context.deadlineAt),
-  });
-  expect(f.repositories.finishInference).toHaveBeenCalledTimes(1);
-  expect(f.repositories.finishInference.mock.calls[0][0]).toMatchObject({
-    resolution: "reported",
-    outcome: "completed",
-    inputUnits: 0n,
-    outputUnits: 0n,
-    providerUsdMicros: 0n,
-    chargedCredits: 1n,
-  });
-  expect(f.repositories.finishInference.mock.calls[0][0]).not.toHaveProperty(
-    "decision",
-  );
-});
+test.each([
+  ["fixture", createFakeNavigationModel],
+  ["grounded", createDeterministicNavigationModel],
+] as const)(
+  "a validated %s proposal settles one development credit once without claiming arrival",
+  async (_name, model) => {
+    const f = fixture(model()),
+      infer = vi.spyOn(f.model, "infer"),
+      { operation, result } = await propose(f);
+    await operation.finish(result);
+    await operation.finish({ error: new ModelError("CANCELLED") });
+    expect(infer).toHaveBeenCalledTimes(1);
+    expect(f.tx.reserveInference).toHaveBeenCalledWith({
+      requestId: f.requestId,
+      journeyId: f.input.observation.stamp.journeyId,
+      policyVersion: "fake-development-v1",
+      expiresAt: new Date(f.context.deadlineAt),
+    });
+    expect(f.repositories.finishInference).toHaveBeenCalledTimes(1);
+    expect(f.repositories.finishInference.mock.calls[0][0]).toMatchObject({
+      resolution: "reported",
+      outcome: "completed",
+      inputUnits: 0n,
+      outputUnits: 0n,
+      providerUsdMicros: 0n,
+      chargedCredits: 1n,
+    });
+    expect(f.repositories.finishInference.mock.calls[0][0]).not.toHaveProperty(
+      "decision",
+    );
+  },
+);
 
 test("the admitted product plan bounds the same model invocation without changing its charging policy", async () => {
   const f = fixture(undefined, "development"),

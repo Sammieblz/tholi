@@ -1,5 +1,5 @@
 import { test, expect } from "../../support/browser-test";
-import { By } from "selenium-webdriver";
+import { By } from "../../support/selenium";
 import { openBrandedExtension } from "../../support/branded-extension";
 import {
   openFirefoxExtension,

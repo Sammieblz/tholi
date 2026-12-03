@@ -1,4 +1,5 @@
-import { By, error, type WebElement } from "selenium-webdriver";
+import type { WebElement } from "selenium-webdriver";
+import { By, error } from "./selenium";
 import type { FirefoxApp } from "./firefox-extension";
 import type {
   AcceptanceElement,

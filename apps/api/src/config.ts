@@ -39,13 +39,16 @@ export interface ApiOptions {
 }
 
 export interface ServiceApiOptions {
+  documentConverterOrigin?: string;
+  publicDocumentationFetcherOrigin?: string;
+  publicDocumentationCrawling?: boolean;
   origins: string[];
   observability?: ObservabilityOptions;
   transport?: Partial<ServiceTransportPolicy>;
   identity?: IdentityOptions;
   database?: DatabaseOptions;
   support?: SupportRuntimeOptions;
-  navigation?: { provider: "fake" };
+  navigation?: { provider: "fake"; deterministic?: boolean };
   plans?: { environment: "development" | "production" };
   providers?: { keyring: ProviderSecretKeyring };
 }
@@ -323,6 +326,43 @@ export function validateServiceOptions(
   if (!options || typeof options !== "object")
     throw new Error("Invalid service configuration.");
   const origins = validateOrigins(options.origins, true);
+  const documentConverterOrigin = options.documentConverterOrigin;
+  const publicDocumentationFetcherOrigin =
+    options.publicDocumentationFetcherOrigin;
+  const publicDocumentationCrawling =
+    options.publicDocumentationCrawling ?? false;
+  if (
+    typeof publicDocumentationCrawling !== "boolean" ||
+    (publicDocumentationCrawling &&
+      (!options.identity ||
+        options.plans?.environment !== "development" ||
+        !documentConverterOrigin ||
+        !publicDocumentationFetcherOrigin))
+  )
+    throw new Error(
+      "Public documentation crawling requires the isolated converter and a development identity profile.",
+    );
+  if (
+    documentConverterOrigin !== undefined &&
+    (!options.identity ||
+      options.plans?.environment !== "development" ||
+      !/^http:\/\/(?:document-converter:8796|127\.0\.0\.1:[1-9]\d{0,4})$/.test(
+        documentConverterOrigin,
+      ) ||
+      Number(new URL(documentConverterOrigin).port) > 65535)
+  )
+    throw new Error(
+      "Document conversion requires an explicit private development identity profile.",
+    );
+  if (
+    publicDocumentationFetcherOrigin !== undefined &&
+    (!options.identity ||
+      options.plans?.environment !== "development" ||
+      publicDocumentationFetcherOrigin !== "http://public-doc-fetcher:8797")
+  )
+    throw new Error(
+      "Public documentation fetching requires the isolated development fetcher.",
+    );
   const transport = validateServiceTransportPolicy(options.transport);
   const observability = options.observability
     ? validateObservabilityOptions(options.observability, "tholi-api")
@@ -337,7 +377,10 @@ export function validateServiceOptions(
   let navigation: ServiceApiOptions["navigation"];
   if (options.navigation !== undefined) {
     const parsed = z
-      .object({ provider: z.literal("fake") })
+      .object({
+        provider: z.literal("fake"),
+        deterministic: z.boolean().optional(),
+      })
       .strict()
       .safeParse(options.navigation);
     if (!parsed.success)
@@ -358,9 +401,9 @@ export function validateServiceOptions(
   )
     throw new Error("Invalid provider connection configuration.");
   if (!options.identity) {
-    if (options.providers)
+    if (options.providers || publicDocumentationCrawling)
       throw new Error(
-        "Provider connections require the composed identity profile.",
+        "Provider connections and documentation crawling require the composed identity profile.",
       );
     if (plans)
       throw new Error("Product plans require the composed identity profile.");
@@ -408,6 +451,13 @@ export function validateServiceOptions(
     identity,
     ...(observability ? { observability } : {}),
     database: { ...options.database! },
+    ...(documentConverterOrigin ? { documentConverterOrigin } : {}),
+    ...(publicDocumentationFetcherOrigin
+      ? { publicDocumentationFetcherOrigin }
+      : {}),
+    ...(publicDocumentationCrawling
+      ? { publicDocumentationCrawling: true }
+      : {}),
     ...(plans ? { plans } : {}),
     ...(navigation ? { navigation } : {}),
     ...(providers ? { providers } : {}),
@@ -874,6 +924,37 @@ export function parseDatabaseConfig(
 
 /** Independent worker profile. No identity, HTTP-session or model credentials. */
 export function parseWorkerConfig(env: Environment) {
+  const crawl = environmentValue(env, "THOLI_PUBLIC_DOCUMENTATION_CRAWLING");
+  if (crawl !== undefined && !["true", "false"].includes(crawl))
+    throw new Error("Invalid documentation worker availability.");
+  const documentation =
+    crawl === "true"
+      ? {
+          converterOrigin: requiredEnvironment(
+            env,
+            "THOLI_DOCUMENT_CONVERTER_ORIGIN",
+          ),
+          fetcherOrigin: requiredEnvironment(
+            env,
+            "THOLI_PUBLIC_DOCUMENTATION_FETCHER_ORIGIN",
+          ),
+          rendererOrigin: environmentValue(
+            env,
+            "THOLI_DOCUMENTATION_RENDERER_ORIGIN",
+          ),
+        }
+      : undefined;
+  if (
+    documentation &&
+    (env.NODE_ENV !== "development" ||
+      documentation.converterOrigin !== "http://document-converter:8796" ||
+      documentation.fetcherOrigin !== "http://public-doc-fetcher:8797" ||
+      (documentation.rendererOrigin &&
+        documentation.rendererOrigin !== "http://document-renderer:8798"))
+  )
+    throw new Error(
+      "Documentation jobs require isolated development adapters.",
+    );
   const budget = (
     name: string,
     fallback: number,
@@ -887,6 +968,7 @@ export function parseWorkerConfig(env: Environment) {
   if (heartbeatMs * 2 >= leaseMs)
     throw new Error("Worker heartbeat must be less than half its lease.");
   return {
+    ...(documentation ? { documentation } : {}),
     database: parseDatabaseConfig(env, "worker"),
     productEnvironment:
       env.NODE_ENV === "development"
@@ -1039,6 +1121,26 @@ function parseIdentityConfig(env: Environment): IdentityOptions | undefined {
 }
 
 export function parseServiceConfig(env: Environment) {
+  const documentConverterOrigin = environmentValue(
+    env,
+    "THOLI_DOCUMENT_CONVERTER_ORIGIN",
+  );
+  const publicDocumentationFetcherOrigin = environmentValue(
+    env,
+    "THOLI_PUBLIC_DOCUMENTATION_FETCHER_ORIGIN",
+  );
+  const publicDocumentationCrawling = environmentValue(
+    env,
+    "THOLI_PUBLIC_DOCUMENTATION_CRAWLING",
+  );
+  if (
+    publicDocumentationCrawling !== undefined &&
+    publicDocumentationCrawling !== "true" &&
+    publicDocumentationCrawling !== "false"
+  )
+    throw new Error(
+      "Invalid public documentation crawling availability configuration.",
+    );
   // The operator experiment is separate. HTTP inference requires the explicit
   // authenticated and consented transport milestone before any live adapter.
   const model = environmentValue(env, "THOLI_MODEL_PROVIDER") ?? "fake";
@@ -1050,6 +1152,13 @@ export function parseServiceConfig(env: Environment) {
     env,
     "THOLI_NAVIGATION_TRANSPORT_ENABLED",
   );
+  const deterministic = environmentValue(env, "THOLI_DETERMINISTIC_NAVIGATION");
+  if (deterministic !== undefined && !["true", "false"].includes(deterministic))
+    throw new Error("Invalid deterministic navigation configuration.");
+  if (deterministic === "true" && navigation !== "true")
+    throw new Error(
+      "Deterministic navigation requires enabled navigation transport.",
+    );
   if (
     navigation !== undefined &&
     navigation !== "true" &&
@@ -1145,8 +1254,20 @@ export function parseServiceConfig(env: Environment) {
             },
           }
         : {}),
+      ...(documentConverterOrigin ? { documentConverterOrigin } : {}),
+      ...(publicDocumentationFetcherOrigin
+        ? { publicDocumentationFetcherOrigin }
+        : {}),
+      ...(publicDocumentationCrawling === "true"
+        ? { publicDocumentationCrawling: true }
+        : {}),
       ...(navigation === "true"
-        ? { navigation: { provider: "fake" as const } }
+        ? {
+            navigation: {
+              provider: "fake" as const,
+              ...(deterministic === "true" ? { deterministic: true } : {}),
+            },
+          }
         : {}),
       ...(providers ? { providers } : {}),
       ...(supportEnabled(env)

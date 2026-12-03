@@ -1,0 +1,119 @@
+.organization {
+  min-width: 0;
+}
+.organization > header {
+  max-width: 66ch;
+}
+.organization-panel {
+  border-block-start: 1px solid var(--line);
+  padding-block: 28px;
+  margin-block-start: 24px;
+}
+.organization-panel h2 {
+  margin-block: 0 16px;
+}
+.organization :is(form, .organization-selector) {
+  display: grid;
+  gap: 18px;
+  max-width: 68ch;
+}
+.organization label {
+  display: grid;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  min-width: 0;
+}
+.organization :is(input, select, textarea) {
+  width: 100%;
+  min-width: 0;
+}
+.organization textarea {
+  min-height: 100px;
+  resize: vertical;
+}
+.organization fieldset {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid var(--line);
+}
+.organization label:has(> input[type="checkbox"]) {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+}
+.organization input[type="checkbox"] {
+  width: auto;
+}
+.pilot-evidence dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+}
+.pilot-evidence dd {
+  margin: 0;
+  font-weight: 600;
+}
+.organization button,
+.organization summary {
+  min-height: 44px;
+}
+.organization form > button {
+  justify-self: start;
+}
+.organization summary {
+  display: list-item;
+  cursor: pointer;
+  padding-block: 12px;
+  font-weight: 600;
+}
+.organization summary:focus-visible {
+  outline: 2px solid var(--jade);
+  outline-offset: 4px;
+}
+.organization-editor {
+  border-block: 1px solid var(--line);
+  margin-block: 20px;
+  padding-inline: 2px;
+}
+.organization-editor form {
+  padding-block: 20px;
+}
+.organization-items {
+  list-style: none;
+  padding: 0;
+}
+.organization-items > li {
+  padding-block: 22px;
+  border-block-end: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.organization-items h3 {
+  margin-block: 0 8px;
+}
+.organization small {
+  display: block;
+  color: var(--muted);
+  line-height: 1.6;
+}
+.organization-meta {
+  color: var(--muted);
+  font-size: 14px;
+}
+.organization blockquote {
+  margin-inline: 0;
+  padding-inline-start: 20px;
+  border-inline-start: 2px solid var(--line);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 600px) {
+  .organization-panel {
+    padding-block: 20px;
+  }
+  .organization ol {
+    padding-inline-start: 24px;
+  }
+}

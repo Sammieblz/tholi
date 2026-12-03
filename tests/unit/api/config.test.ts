@@ -266,6 +266,16 @@ describe("service-only transport policy", () => {
     };
     const options = parseServiceConfig(env).options;
     expect(options.navigation).toEqual({ provider: "fake" });
+    expect(
+      parseServiceConfig({ ...env, THOLI_DETERMINISTIC_NAVIGATION: "true" })
+        .options.navigation,
+    ).toEqual({ provider: "fake", deterministic: true });
+    expect(() =>
+      parseServiceConfig({ THOLI_DETERMINISTIC_NAVIGATION: "true" }),
+    ).toThrow("enabled navigation transport");
+    expect(() =>
+      parseServiceConfig({ ...env, THOLI_DETERMINISTIC_NAVIGATION: "yes" }),
+    ).toThrow("deterministic navigation");
     expect(() =>
       parseServiceConfig({ ...env, THOLI_MODEL_PROVIDER: "vertex" }),
     ).toThrow("Managed HTTP models remain disabled");
@@ -586,6 +596,41 @@ function identityEnvironment(local = false): Record<string, string> {
 }
 
 describe("API configuration profiles", () => {
+  it("keeps public documentation fetching behind isolated development services", () => {
+    const enabled = {
+      ...identityEnvironment(true),
+      THOLI_DOCUMENT_CONVERTER_ORIGIN: "http://document-converter:8796",
+      THOLI_PUBLIC_DOCUMENTATION_FETCHER_ORIGIN:
+        "http://public-doc-fetcher:8797",
+      THOLI_PUBLIC_DOCUMENTATION_CRAWLING: "true",
+    };
+    expect(parseServiceConfig(enabled).options).toMatchObject({
+      documentConverterOrigin: "http://document-converter:8796",
+      publicDocumentationFetcherOrigin: "http://public-doc-fetcher:8797",
+      publicDocumentationCrawling: true,
+    });
+    expect(
+      parseServiceConfig({
+        ...identityEnvironment(true),
+        THOLI_PUBLIC_DOCUMENTATION_CRAWLING: "false",
+      }).options.publicDocumentationCrawling,
+    ).toBeUndefined();
+    expect(() =>
+      parseServiceConfig({
+        ...identityEnvironment(),
+        ...enabled,
+        NODE_ENV: "production",
+      }),
+    ).toThrow();
+    expect(() =>
+      parseServiceConfig({
+        ...identityEnvironment(true),
+        THOLI_DOCUMENT_CONVERTER_ORIGIN: "http://document-converter:8796",
+        THOLI_PUBLIC_DOCUMENTATION_FETCHER_ORIGIN: "http://127.0.0.1:8797",
+        THOLI_PUBLIC_DOCUMENTATION_CRAWLING: "true",
+      }),
+    ).toThrow("isolated development fetcher");
+  });
   it("enables fixture plan funding only in the explicit development profile", () => {
     expect(parseServiceConfig(identityEnvironment()).options.plans).toEqual({
       environment: "production",

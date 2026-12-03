@@ -1,4 +1,4 @@
-import { By } from "selenium-webdriver";
+import { By } from "./selenium";
 import { expect, test } from "@playwright/test";
 import {
   findWebDriverWindow,

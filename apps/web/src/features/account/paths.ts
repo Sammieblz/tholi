@@ -42,6 +42,13 @@ export const ACCOUNT_SECTIONS = [
     description:
       "Review server-confirmed plan availability and account allowances.",
   },
+  {
+    path: "/account/team",
+    label: "Team workspace",
+    title: "Team workspace",
+    description:
+      "Review organization workflows, policies and explicitly imported knowledge.",
+  },
 ] as const;
 const accountPaths = new Set<string>([
   "/signin",
