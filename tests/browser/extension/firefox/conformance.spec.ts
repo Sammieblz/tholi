@@ -593,7 +593,10 @@ test("Firefox uses native document identity, local planning and independently ve
     );
     expect(staged.status, staged.error).toBe("captured");
     await app.focusPanel();
-    await app.extension(() => {
+    // This phase is already in the exact foreground extension tab. Use classic
+    // reads to keep BiDi evaluation out of nested-worker startup. Network
+    // interception and the real packaged OCR remain active.
+    await app.driver.executeScript(() => {
       const result = (globalThis as any).__tholiConformanceCapture;
       result.status = "processing";
       result.resume();
@@ -602,7 +605,7 @@ test("Firefox uses native document identity, local planning and independently ve
     const captured = await app
       .waitFor(
         () =>
-          current.extension(
+          current.driver.executeScript<any>(
             () => (globalThis as any).__tholiConformanceCapture,
           ),
         (result) => ["completed", "failed"].includes(result?.status),
@@ -610,7 +613,7 @@ test("Firefox uses native document identity, local planning and independently ve
         35000,
       )
       .finally(() =>
-        current.extension(() => {
+        current.driver.executeScript(() => {
           delete (globalThis as any).__tholiConformanceCapture;
         }),
       );

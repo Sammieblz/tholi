@@ -141,6 +141,13 @@ changing the runtime deadlines. The separate local cross-origin restart check
 passed unchanged in a focused rerun; its earlier full-cohort failure remains
 recorded rather than relabeled.
 
+The Intel phase report stopped at initialization, before core-loading progress.
+The foreground native OCR check therefore uses classic WebDriver reads during
+that interval, while retaining BiDi network interception and real packaged
+recognition. The Windows foreground check passed; the Intel native gate must
+still verify the change. The cached phase observer captures only a bounded
+request identifier, rather than retaining a capture message.
+
 The local Graphify/Obsidian map starts at
 `graphify-out/pilot/obsidian/Start here.md`. `Overview.canvas` shows the seven
 stages, their owners and evidence gates; `Pilot.canvas` includes source files.
