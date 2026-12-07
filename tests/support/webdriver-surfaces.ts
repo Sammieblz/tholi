@@ -1,10 +1,11 @@
 import { expect } from "@playwright/test";
-import firefox from "selenium-webdriver/firefox.js";
-import { By, until, type WebDriver, type WebElement } from "selenium-webdriver";
+import type { WebDriver, WebElement } from "selenium-webdriver";
+import type firefoxTypes from "selenium-webdriver/firefox.js";
+import { By, until, firefox } from "./selenium";
 import type { attachWebDriverExtension } from "./webdriver-extension";
 type App = Awaited<ReturnType<typeof attachWebDriverExtension>>;
 async function placeFirefoxToolbarButton(
-  driver: firefox.Driver,
+  driver: firefoxTypes.Driver,
   widgetId: string,
 ) {
   await driver.executeScript((widgetId: string) => {
@@ -26,7 +27,7 @@ async function placeFirefoxToolbarButton(
 }
 /** Exercise the real Firefox toolbar gesture in a disposable test profile. */
 export async function activateFirefoxToolbar(driver: WebDriver) {
-  const gecko = driver as firefox.Driver;
+  const gecko = driver as firefoxTypes.Driver;
   await gecko.setContext(firefox.Context.CHROME);
   try {
     await placeFirefoxToolbarButton(
@@ -43,7 +44,7 @@ export async function activateFirefoxToolbar(driver: WebDriver) {
 }
 /** Toggle the native panel with Firefox's visible browser-chrome control. */
 export async function closeFirefoxSidebar(driver: WebDriver) {
-  const gecko = driver as firefox.Driver;
+  const gecko = driver as firefoxTypes.Driver;
   await gecko.setContext(firefox.Context.CHROME);
   try {
     // New Firefox sidebars separate the launcher toggle from panel dismissal.

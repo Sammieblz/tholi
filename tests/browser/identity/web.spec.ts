@@ -11,6 +11,7 @@ import {
 } from "../../support/webdriver-auth";
 import {
   accountResponse,
+  captureWebsiteDeletion,
   capturedMessageIds,
   checkCookieBinding,
   checkAccountLayout,
@@ -946,21 +947,17 @@ test("configured website uses real signup email recovery and retained identity w
     await other
       .getByRole("button", { name: "Revoke web session", exact: true })
       .click();
-    const revocationReply = page.waitForResponse(
-      (response) =>
-        new URL(response.url()).origin === environment.serviceOrigin &&
-        new URL(response.url()).pathname ===
-          `/api/v1/account/sessions/${second.session.id}` &&
-        response.request().method() === "DELETE",
+    await captureWebsiteDeletion(
+      page,
+      `${environment.serviceOrigin}/api/v1/account/sessions/${second.session.id}`,
+      identityRevokedSchema,
+      () =>
+        page
+          .getByRole("alertdialog")
+          .getByRole("button", { name: "Confirm", exact: true })
+          .click(),
     );
-    await page
-      .getByRole("alertdialog")
-      .getByRole("button", { name: "Confirm", exact: true })
-      .click();
-    const revoked = await revocationReply;
-    progress.sessionHttpStatus.revocation = revoked.status();
-    expect(revoked.status()).toBe(200);
-    identityRevokedSchema.parse(await revoked.json());
+    progress.sessionHttpStatus.revocation = 200;
     const revocationStatus = page
       .getByRole("status")
       .filter({ hasText: "The Tholi session was revoked." });
@@ -1269,9 +1266,20 @@ for (const scenario of ["data", "finance", "lifecycle"] as const) {
         await details
           .getByRole("combobox", { name: /^Saved website appearance\b/ })
           .selectOption("light");
+        await waitForIdentityGatewayCapacity();
+        const preferenceSaved = page.waitForResponse((response) => {
+          const target = new URL(response.url());
+          return (
+            target.origin === environment.serviceOrigin &&
+            target.pathname ===
+              `${workspace}/artifacts/${records.find((record) => record.kind === "preferences")!.id}` &&
+            response.request().method() === "PATCH"
+          );
+        });
         await details
           .getByRole("button", { name: "Save cloud changes", exact: true })
           .click();
+        expect((await preferenceSaved).status()).toBe(200);
         await expect(
           details.getByRole("combobox", {
             name: /^Saved website appearance\b/,
@@ -2123,17 +2131,15 @@ test("real account privately controls versioned website knowledge without dispat
     stage = "acknowledge confirmed private-site forget";
     // Consume the receipt when it arrives, before the action can close the
     // detail surface. Keep status, schema and independent readback checks.
-    const [result] = await Promise.all([
-      siteResponse("DELETE").then(async (receipt) => {
-        expect(receipt.status()).toBe(200);
-        return navigationKnowledgeForgetSiteResultSchema.parse(
-          await receipt.json(),
-        );
-      }),
-      dialog
-        .getByRole("button", { name: "Forget cloud knowledge", exact: true })
-        .click(),
-    ]);
+    const result = await captureWebsiteDeletion(
+      page,
+      environment.serviceOrigin + settingsPath,
+      navigationKnowledgeForgetSiteResultSchema,
+      () =>
+        dialog
+          .getByRole("button", { name: "Forget cloud knowledge", exact: true })
+          .click(),
+    );
     expect(result.deletedIds).toEqual([graph.id]);
     expect(result.hasMore).toBe(false);
     expect(result.siteSettings).toMatchObject({

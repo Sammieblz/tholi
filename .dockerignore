@@ -13,6 +13,7 @@
 !packages/**
 !scripts/
 !scripts/build-api.mjs
+!scripts/artifact-files.mjs
 !tests/
 !tests/integration/
 !tests/integration/postgres/

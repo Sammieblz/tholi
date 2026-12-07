@@ -8,7 +8,7 @@ import {
   prepareNavigationCapture,
   prepareRecognitionCapture,
 } from "../../../../packages/vision/processing";
-import { OcrEngine } from "../../../../packages/vision/engine";
+import { OcrEngine, type OcrStage } from "../../../../packages/vision/engine";
 import { OcrQueue } from "../../../../packages/vision/queue";
 import {
   localEngineFailure,
@@ -23,10 +23,19 @@ declare const __PADDLE_DEFAULT__: boolean;
 declare const __PADDLE_BUNDLED__: boolean;
 let paddle:
   import("../../../../packages/vision/paddle").PaddleEngine | undefined;
+function stageReporter(requestId: string) {
+  return (stage: OcrStage | "preparing") =>
+    self.postMessage({
+      type: "LOCAL_WORKER_STAGE",
+      requestId,
+      stage,
+    });
+}
 async function recognition(
   input: RecognitionInput,
   message: any,
   signal: AbortSignal,
+  onStage?: (stage: OcrStage) => void,
 ) {
   if (message.engine === "paddle" && !__PADDLE_BUNDLED__)
     throw new LocalEngineError("ENGINE_NOT_BUNDLED");
@@ -48,18 +57,28 @@ async function recognition(
       if (message.engine === "paddle") throw error; // Experiments must never masquerade as Paddle passes.
     }
   }
-  return engine.recognize(input, signal);
+  return engine.recognize(input, signal, onStage);
 }
 const jobs = new OcrQueue<any, unknown>(async (message, signal) => {
   if (message.compareRegion) return compareCaptureRegions(message, signal);
   if (message.prepareNavigation)
     return prepareNavigationCapture(message, signal);
+  // The cached engine observer retains only an opaque ID, never the capture.
+  const onStage =
+    message.diagnostics === true &&
+    typeof message.id === "string" &&
+    message.id.length <= 128
+      ? stageReporter(message.id)
+      : undefined;
+  onStage?.("preparing");
   const input = message.prepared
     ? recognitionInputSchema.parse(message.prepared)
     : await prepareRecognitionCapture(message, signal);
   if (message.prepared) validatePng(input);
   signal.throwIfAborted();
-  return message.prepareOnly ? input : recognition(input, message, signal);
+  return message.prepareOnly
+    ? input
+    : recognition(input, message, signal, onStage);
 });
 let idle: ReturnType<typeof setTimeout> | undefined;
 self.onmessage = (event) => {

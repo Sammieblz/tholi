@@ -14,6 +14,11 @@ import { createAccountDeletionHandler } from "./application/account";
 import { PostgresAccount } from "./database/account";
 import { PostgresSupport } from "./database/support";
 import { createSmtpMailer } from "./adapters/smtp";
+import { createDocumentationJobHandler } from "./application/documentation-jobs";
+import { PostgresDocumentationJobs } from "./database/documentation-jobs";
+import { createDocumentConverterAdapter } from "./adapters/document-converter";
+import { createRemotePublicDocumentationCrawler } from "./adapters/public-documentation-fetcher";
+import { createDocumentationRendererAdapter } from "./adapters/document-renderer";
 import { createS3Objects } from "./adapters/s3";
 import { createObservability } from "./adapters/observability";
 import {
@@ -109,6 +114,24 @@ export async function createWorkerRuntime(
             ]
           : []),
         ...external,
+        ...(config.documentation
+          ? [
+              createDocumentationJobHandler(
+                new PostgresDocumentationJobs(pool),
+                createRemotePublicDocumentationCrawler(
+                  config.documentation.fetcherOrigin,
+                ),
+                createDocumentConverterAdapter(
+                  config.documentation.converterOrigin,
+                ),
+                config.documentation.rendererOrigin
+                  ? createDocumentationRendererAdapter(
+                      config.documentation.rendererOrigin,
+                    )
+                  : undefined,
+              ),
+            ]
+          : []),
       ],
       observer,
       config.productEnvironment === "development"

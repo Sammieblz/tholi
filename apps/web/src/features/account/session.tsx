@@ -166,7 +166,7 @@ export function AccountProvider({ children }: { children: ReactNode }) {
           credentials: "include",
           expectedAccountId: sessionRef.current?.account.id,
           requireAccountBinding:
-            /^\/api\/v1\/workspaces\/[^/]+\/(artifacts(?:\/|\?|$)|sync\/)/.test(
+            /^\/api\/v1\/workspaces\/[^/]+\/(artifacts(?:\/|\?|$)|sync\/|organization\/)/.test(
               path,
             ) ||
             /^\/api\/v1\/account\/(profile(?:\?|$)|exports(?:\/|\?|$)|deletion(?:\?|$)|provider-connections(?:\/|\?|$))/.test(

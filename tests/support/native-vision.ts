@@ -431,6 +431,7 @@ export async function nativeVisionPixels({
       color,
       crop: cropProof,
       ocr: ocrProof,
+      ocrWorkingPixels: { width: ocr.width, height: ocr.height },
       privateComparisonMatched,
       exactStylesRestored: (await styles()) === priorStyles,
       identityMatched:

@@ -1,6 +1,6 @@
 import { embeddedControlsHtml } from "../../../fixtures/multi-app/frame-html";
 import backendDataPermissions from "../../../../config/backend-data-permissions.json" with { type: "json" };
-import firefox from "selenium-webdriver/firefox.js";
+import { firefox, Key } from "../../../support/selenium";
 import { test, expect } from "../../../support/browser-test";
 import {
   grantFirefoxFixturePermissions,
@@ -14,7 +14,6 @@ import {
 import { acceptanceServer } from "../../../support/fixture-server";
 import type { CaptureMetadata } from "../../../../packages/vision/contracts";
 import { createHash } from "node:crypto";
-import { Key } from "selenium-webdriver";
 import {
   navigationServiceFixture,
   navigationServicePageHtml,
@@ -23,8 +22,45 @@ import {
 import { verifyWebDriverPrivateLearning } from "../../../support/webdriver-private-learning";
 import { verifyFreshWelcomeSetup } from "../../../support/webdriver-welcome";
 import { openAccountSettings } from "../../../support/webdriver-auth";
+import {
+  legacyApplicationPages,
+  legacyApplicationLabels,
+} from "../../../fixtures/legacy/application";
+import { runLegacySeleniumScenarios } from "../../../support/legacy-selenium-scenarios";
 
 test.use({ trace: "off", screenshot: "off", video: "off" });
+
+test("Firefox legacy application perception keeps postbacks guarded and reloads grounded", async ({}, info) => {
+  const fixture = await acceptanceServer(legacyApplicationPages);
+  let app: Awaited<ReturnType<typeof openFirefoxExtension>> | undefined;
+  try {
+    app = await openFirefoxExtension(
+      fixture.url,
+      info.project.use.viewport || undefined,
+      backendDataPermissions,
+    );
+    await verifyFreshWelcomeSetup(app);
+    const result = await runLegacySeleniumScenarios(app, fixture.url);
+    expect(result.tableLabels).toContain(legacyApplicationLabels.widget);
+    expect(result.tableLabels).toContain(legacyApplicationLabels.reload);
+    expect(result.widgetExpanded).toBe("true");
+    expect(result.reloadStatus).toBe("completed");
+    expect(result.reloadTitle).toBe("Account settings");
+    expect(result.postbackRisk).toBe("consequential");
+    expect(result.postbackRiskReason).toBe("unknown-edit-effect");
+    expect(result.postbackIssue).toBe("unknown-effect");
+    expect(result.postbackCount).toBe(0);
+    expect(result.frameLabels).toContain(legacyApplicationLabels.frame);
+    expect(result.frameIds.some((frameId: number) => frameId > 0)).toBe(true);
+    await info.attach("legacy-selenium-results", {
+      body: Buffer.from(JSON.stringify(result)),
+      contentType: "application/json",
+    });
+  } finally {
+    await app?.close();
+    await fixture.close();
+  }
+});
 
 async function firefoxServiceFixture(
   info: import("@playwright/test").TestInfo,
@@ -484,8 +520,10 @@ test("Firefox uses native document identity, local planning and independently ve
         try {
           const id = crypto.randomUUID();
           const result: any = await new Promise((resolve, reject) => {
+            let phase = "worker-startup";
             const timer = setTimeout(
-              () => reject(Error("Masked capture OCR deadline")),
+              () =>
+                reject(Error("Masked capture OCR deadline (" + phase + ")")),
               30000,
             );
             worker.onerror = (event) => {
@@ -493,6 +531,9 @@ test("Firefox uses native document identity, local planning and independently ve
               reject(Error(event.message));
             };
             worker.onmessage = ({ data }) => {
+              if (data.type === "LOCAL_WORKER_READY") phase = "worker-ready";
+              if (data.type === "LOCAL_WORKER_STAGE" && data.requestId === id)
+                phase = data.stage;
               if (data.id === id) {
                 clearTimeout(timer);
                 data.error ? reject(Error(data.error)) : resolve(data.value);
@@ -501,6 +542,7 @@ test("Firefox uses native document identity, local planning and independently ve
             worker.postMessage({
               type: "OCR_REQUEST",
               id,
+              diagnostics: true,
               image,
               metadata,
               browserZoom,
@@ -525,6 +567,10 @@ test("Firefox uses native document identity, local planning and independently ve
             metadata,
             png: image.startsWith("data:image/png;base64,"),
             leaked: JSON.stringify(result).includes("SENTINEL"),
+            recognizedPublicText: result.regions.some(
+              (region: { text: string }) =>
+                /appearance|search|large/i.test(region.text),
+            ),
           };
         } finally {
           worker.terminate();
@@ -547,7 +593,10 @@ test("Firefox uses native document identity, local planning and independently ve
     );
     expect(staged.status, staged.error).toBe("captured");
     await app.focusPanel();
-    await app.extension(() => {
+    // This phase is already in the exact foreground extension tab. Use classic
+    // reads to keep BiDi evaluation out of nested-worker startup. Network
+    // interception and the real packaged OCR remain active.
+    await app.driver.executeScript(() => {
       const result = (globalThis as any).__tholiConformanceCapture;
       result.status = "processing";
       result.resume();
@@ -556,7 +605,7 @@ test("Firefox uses native document identity, local planning and independently ve
     const captured = await app
       .waitFor(
         () =>
-          current.extension(
+          current.driver.executeScript<any>(
             () => (globalThis as any).__tholiConformanceCapture,
           ),
         (result) => ["completed", "failed"].includes(result?.status),
@@ -564,7 +613,7 @@ test("Firefox uses native document identity, local planning and independently ve
         35000,
       )
       .finally(() =>
-        current.extension(() => {
+        current.driver.executeScript(() => {
           delete (globalThis as any).__tholiConformanceCapture;
         }),
       );
@@ -574,6 +623,7 @@ test("Firefox uses native document identity, local planning and independently ve
     expect(capture.metadata.masks.length).toBeGreaterThan(0);
     expect(JSON.stringify(capture)).not.toContain("SENTINEL");
     expect(capture.leaked).toBe(false);
+    expect(capture.recognizedPublicText).toBe(true);
     await app.site(() => document.title);
     await info.attach("firefox-masked-capture", {
       body: Buffer.from(

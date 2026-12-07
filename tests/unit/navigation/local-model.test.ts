@@ -280,6 +280,19 @@ it("recovers a local inference host after cancellation and ignores replies from 
     expect(await canceled).toEqual({ id: "old", error: "Planning canceled." });
     expect(workers[0].terminate).toHaveBeenCalledOnce();
     const fresh = host.request({ type: "PLAN_NLP", id: "fresh" });
+    let settled = false;
+    void fresh.then(() => {
+      settled = true;
+    });
+    workers[1].onmessage({
+      data: {
+        type: "LOCAL_WORKER_STAGE",
+        requestId: "fresh",
+        stage: "recognizing",
+      },
+    });
+    await Promise.resolve();
+    expect(settled).toBe(false);
     workers[0].onmessage({ data: { id: "old", value: "stale" } });
     workers[0].onerror({ preventDefault: vi.fn() });
     workers[0].onmessageerror();

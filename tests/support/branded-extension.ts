@@ -1,7 +1,6 @@
 import browserTools from "../../config/testing/browser-tools.json" with { type: "json" };
-import { Builder, By, until } from "selenium-webdriver";
-import chrome from "selenium-webdriver/chrome.js";
-import edge from "selenium-webdriver/edge.js";
+import type chromeTypes from "selenium-webdriver/chrome.js";
+import type edgeTypes from "selenium-webdriver/edge.js";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import {
@@ -20,6 +19,7 @@ import {
 } from "./selenium-network";
 import { permissionVariant } from "./permission-variant";
 import { waitForWelcomeInstallation } from "./webdriver-welcome";
+import { Builder, By, until, chrome, edge } from "./selenium";
 
 export async function openBrandedExtension(
   name: "chrome" | "edge" | "brave",
@@ -50,7 +50,7 @@ export async function openBrandedExtension(
       binary: installedBrowserBinary("chrome"),
       skipDriverInPath: true,
     });
-    (options as chrome.Options).setChromeBinaryPath(paths.browserPath);
+    (options as chromeTypes.Options).setChromeBinaryPath(paths.browserPath);
     builder.setChromeService(new chrome.ServiceBuilder(paths.driverPath));
   }
   if (name === "brave") {
@@ -65,7 +65,7 @@ export async function openBrandedExtension(
       throw Error(
         "Brave is required for branded verification. Set THOLI_BRAVE_BINARY or fetch the pinned portable browser.",
       );
-    (options as chrome.Options).setChromeBinaryPath(binary);
+    (options as chromeTypes.Options).setChromeBinaryPath(binary);
     // Hosted runners put Chrome's driver on PATH. Resolve Brave's own engine
     // instead, which can be a different Chromium major from installed Chrome.
     const paths = resolveBrowserTools({
@@ -75,8 +75,8 @@ export async function openBrandedExtension(
     });
     builder.setChromeService(new chrome.ServiceBuilder(paths.driverPath));
   }
-  if (name === "edge") builder.setEdgeOptions(options as edge.Options);
-  else builder.setChromeOptions(options as chrome.Options);
+  if (name === "edge") builder.setEdgeOptions(options as edgeTypes.Options);
+  else builder.setChromeOptions(options as chromeTypes.Options);
   const driver = await builder.build();
   try {
     if (scale !== undefined)

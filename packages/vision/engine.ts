@@ -6,12 +6,27 @@ import {
   type RecognitionInput,
   type VisualObservation,
 } from "./contracts";
+export type OcrStage =
+  | "initializing"
+  | "core-loading"
+  | "wasm-initializing"
+  | "language-loading"
+  | "api-initializing"
+  | "recognizing"
+  | "recognizing-full";
+type StageObserver = (stage: OcrStage) => void;
+const initializationStages = new Map<string, OcrStage>([
+  ["loading tesseract core", "core-loading"],
+  ["initializing tesseract", "wasm-initializing"],
+  ["loading language traineddata", "language-loading"],
+  ["initializing api", "api-initializing"],
+]);
 export class OcrEngine {
   private worker?: Promise<Worker>;
   constructor(
     private paths: { langPath: string; corePath?: string; workerPath?: string },
   ) {}
-  private open() {
+  private open(onStage?: StageObserver) {
     return (this.worker ||= createWorker("eng", OEM.LSTM_ONLY, {
       ...this.paths,
       gzip: false,
@@ -19,6 +34,14 @@ export class OcrEngine {
       cacheMethod: "none",
       legacyCore: false,
       legacyLang: false,
+      ...(onStage
+        ? {
+            logger: ({ status }: { status: string }) => {
+              const stage = initializationStages.get(status);
+              if (stage) onStage(stage);
+            },
+          }
+        : {}),
     })
       .then(async (w) => {
         await w.setParameters({ tessedit_pageseg_mode: PSM.SPARSE_TEXT });
@@ -32,6 +55,7 @@ export class OcrEngine {
   async recognize(
     raw: RecognitionInput,
     signal?: AbortSignal,
+    onStage?: StageObserver,
   ): Promise<VisualObservation> {
     const input = recognitionInputSchema.parse(raw);
     validatePng(input);
@@ -47,7 +71,8 @@ export class OcrEngine {
     };
     signal?.addEventListener("abort", abort, { once: true });
     try {
-      const worker = await Promise.race([this.open(), canceled]);
+      onStage?.("initializing");
+      const worker = await Promise.race([this.open(onStage), canceled]);
       signal?.throwIfAborted();
       const focus = input.focusRegions?.[0];
       const rectangle = focus
@@ -70,6 +95,7 @@ export class OcrEngine {
           crop ? { rectangle: crop } : {},
           { blocks: true },
         );
+      onStage?.("recognizing");
       let result = await Promise.race([recognize(rectangle), canceled]);
       if (
         rectangle &&
@@ -78,8 +104,10 @@ export class OcrEngine {
             p.lines.some((line) => line.confidence >= 85 && line.text.trim()),
           ),
         )
-      )
+      ) {
+        onStage?.("recognizing-full");
         result = await Promise.race([recognize(undefined), canceled]);
+      }
       signal?.throwIfAborted();
       const regions: VisualObservation["regions"] = [];
       for (const block of result.data.blocks || [])

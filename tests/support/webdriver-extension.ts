@@ -1,6 +1,7 @@
-import { error as webdriverError, type WebDriver } from "selenium-webdriver";
+import type { WebDriver } from "selenium-webdriver";
 import type chrome from "selenium-webdriver/chrome.js";
 import type { EventEmitter } from "node:events";
+import { error as webdriverError } from "./selenium";
 export interface SeleniumBidi {
   send(command: {
     method: string;

@@ -28,6 +28,12 @@ RUN npm run build:api
 FROM base AS prepared-api
 COPY apps/api/dist/*.js apps/api/dist/*.js.map ./apps/api/dist/
 
+FROM build AS document-renderer
+ENV PLAYWRIGHT_BROWSERS_PATH=/opt/tholi-browsers
+RUN ./node_modules/.bin/playwright install --with-deps chromium
+USER node
+CMD ["node", "apps/api/dist/document-renderer.js"]
+
 FROM ${THOLI_API_ARTIFACT_STAGE} AS application-artifacts
 
 FROM base AS production-dependencies

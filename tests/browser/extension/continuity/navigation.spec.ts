@@ -21,45 +21,64 @@ test("production extension OCR recognizes packaged assets offline and masks sens
     });
     await app.context.setOffline(true);
     for (const theme of ["light", "dark"]) {
-      const image =
-        "data:image/png;base64," +
-        (await readFile("tests/fixtures/vision/" + theme + ".png")).toString(
-          "base64",
-        );
-      const result = await app.panel.evaluate(
-        async ({ image, capture }) =>
-          chrome.runtime.sendMessage({
-            target: "offscreen",
-            type: "OCR_REQUEST",
-            id: crypto.randomUUID(),
-            image,
-            ...capture,
-            stamp: {
-              requestId: crypto.randomUUID(),
-              journeyId: crypto.randomUUID(),
-              contextRevision: 2,
-              documentId: "offline",
-              observationRevision: 1,
-              viewportRevision: 1,
-              captureId: capture.metadata.captureId,
+      for (const backingScale of [1, 2]) {
+        const image =
+          "data:image/png;base64," +
+          (await readFile("tests/fixtures/vision/" + theme + ".png")).toString(
+            "base64",
+          );
+        const capture = imageCaptureFixture(
+          640 / backingScale,
+          180 / backingScale,
+          [
+            {
+              x: 0,
+              y: 100 / backingScale,
+              width: 640 / backingScale,
+              height: 80 / backingScale,
             },
-          }),
-        {
-          image,
-          capture: imageCaptureFixture(640, 180, [
-            { x: 0, y: 100, width: 640, height: 80 },
-          ]),
-        },
-      );
-      expect(result.error, JSON.stringify(result)).toBeUndefined();
-      expect(
-        result.value.regions.some(
-          (r: any) => r.text.trim() === "Deploy website" && r.confidence >= 85,
-        ),
-      ).toBe(true);
-      expect(
-        result.value.regions.some((r: any) => /Privacy/i.test(r.text)),
-      ).toBe(false);
+          ],
+        );
+        capture.metadata.viewport.devicePixelRatio = backingScale;
+        const result = await app.panel.evaluate(
+          async ({ image, capture }) =>
+            chrome.runtime.sendMessage({
+              target: "offscreen",
+              type: "OCR_REQUEST",
+              id: crypto.randomUUID(),
+              image,
+              ...capture,
+              stamp: {
+                requestId: crypto.randomUUID(),
+                journeyId: crypto.randomUUID(),
+                contextRevision: 2,
+                documentId: "offline",
+                observationRevision: 1,
+                viewportRevision: 1,
+                captureId: capture.metadata.captureId,
+              },
+            }),
+          {
+            image,
+            capture,
+          },
+        );
+        expect(result.error, JSON.stringify(result)).toBeUndefined();
+        expect(
+          result.value.regions.some(
+            (r: any) =>
+              r.text.trim() === "Deploy website" && r.confidence >= 85,
+          ),
+        ).toBe(true);
+        expect(
+          result.value.regions.some((r: any) => /Privacy/i.test(r.text)),
+        ).toBe(false);
+        const target = result.value.regions.find(
+          (region: { text: string }) => region.text.trim() === "Deploy website",
+        );
+        expect(target.box.x).toBeGreaterThan(10 / backingScale);
+        expect(target.box.x).toBeLessThan(60 / backingScale);
+      }
     }
     const light =
         "data:image/png;base64," +

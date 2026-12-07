@@ -1,7 +1,7 @@
 import { expect, type TestInfo } from "@playwright/test";
-import { By, Key, until } from "selenium-webdriver";
+import { By, Key, until, firefox } from "./selenium";
 import { Select } from "selenium-webdriver/lib/select.js";
-import firefox from "selenium-webdriver/firefox.js";
+import type firefoxTypes from "selenium-webdriver/firefox.js";
 import type chrome from "selenium-webdriver/chrome.js";
 import { openBrandedExtension } from "./branded-extension";
 import {
@@ -57,7 +57,7 @@ export async function verifyWebDriverPrivateLearning(
         backendDataPermissions.every((category) => optional.includes(category)),
       ).toBe(true);
       expect(
-        await grantFirefoxFixturePermissions(app.driver as firefox.Driver, {
+        await grantFirefoxFixturePermissions(app.driver as firefoxTypes.Driver, {
           data_collection: backendDataPermissions,
         }),
       ).toBe(true);
@@ -214,7 +214,7 @@ export async function verifyWebDriverPrivateLearning(
     );
     // Request only OS-level media emulation in the disposable native browser.
     if (target === "firefox") {
-      const driver = current.driver as firefox.Driver;
+      const driver = current.driver as firefoxTypes.Driver;
       await driver.setContext(firefox.Context.CHROME);
       try {
         await driver.executeScript(() =>
