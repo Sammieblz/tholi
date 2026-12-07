@@ -520,16 +520,10 @@ test("Firefox uses native document identity, local planning and independently ve
         try {
           const id = crypto.randomUUID();
           const result: any = await new Promise((resolve, reject) => {
-            let ready = false;
+            let phase = "worker-startup";
             const timer = setTimeout(
               () =>
-                reject(
-                  Error(
-                    "Masked capture OCR deadline (worker " +
-                      (ready ? "ready" : "starting") +
-                      ")",
-                  ),
-                ),
+                reject(Error("Masked capture OCR deadline (" + phase + ")")),
               30000,
             );
             worker.onerror = (event) => {
@@ -537,7 +531,9 @@ test("Firefox uses native document identity, local planning and independently ve
               reject(Error(event.message));
             };
             worker.onmessage = ({ data }) => {
-              if (data.type === "LOCAL_WORKER_READY") ready = true;
+              if (data.type === "LOCAL_WORKER_READY") phase = "worker-ready";
+              if (data.type === "LOCAL_WORKER_STAGE" && data.requestId === id)
+                phase = data.stage;
               if (data.id === id) {
                 clearTimeout(timer);
                 data.error ? reject(Error(data.error)) : resolve(data.value);
@@ -546,6 +542,7 @@ test("Firefox uses native document identity, local planning and independently ve
             worker.postMessage({
               type: "OCR_REQUEST",
               id,
+              diagnostics: true,
               image,
               metadata,
               browserZoom,

@@ -27,8 +27,25 @@ test("real pinned CPU OCR recognizes light/dark labels with scaled image coordin
   const engine = new OcrEngine({ langPath: resolve("assets/ocr") });
   try {
     for (const theme of ["light", "dark"]) {
+      const stages: string[] = [];
       const request = await input(theme),
-        result = await engine.recognize(request);
+        result = await engine.recognize(request, undefined, (stage) =>
+          stages.push(stage),
+        );
+      expect(stages).toContain("recognizing");
+      expect(
+        stages.every((stage) =>
+          [
+            "initializing",
+            "core-loading",
+            "wasm-initializing",
+            "language-loading",
+            "api-initializing",
+            "recognizing",
+            "recognizing-full",
+          ].includes(stage),
+        ),
+      ).toBe(true);
       const target = result.regions.find(
         (r) => r.text.trim() === "Deploy website",
       );

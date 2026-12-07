@@ -131,6 +131,16 @@ waiver. Its original candidate and scan records retain run ID
 
 ## Navigating the implementation
 
+On December 6, the completed run `47215549533` showed all ordinary and backend
+jobs passing and three native targets passing. macOS 15 Intel still reached
+the cold-OCR deadline after worker startup. Explicit diagnostic requests now
+report only closed preparation, initialization and recognition phases, with no
+image, recognized text or raw SDK messages. Progress events cannot settle a
+worker request. This instrumentation narrows that remaining failure without
+changing the runtime deadlines. The separate local cross-origin restart check
+passed unchanged in a focused rerun; its earlier full-cohort failure remains
+recorded rather than relabeled.
+
 The local Graphify/Obsidian map starts at
 `graphify-out/pilot/obsidian/Start here.md`. `Overview.canvas` shows the seven
 stages, their owners and evidence gates; `Pilot.canvas` includes source files.

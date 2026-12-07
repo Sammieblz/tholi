@@ -8,7 +8,7 @@ import {
   prepareNavigationCapture,
   prepareRecognitionCapture,
 } from "../../../../packages/vision/processing";
-import { OcrEngine } from "../../../../packages/vision/engine";
+import { OcrEngine, type OcrStage } from "../../../../packages/vision/engine";
 import { OcrQueue } from "../../../../packages/vision/queue";
 import {
   localEngineFailure,
@@ -23,6 +23,14 @@ declare const __PADDLE_DEFAULT__: boolean;
 declare const __PADDLE_BUNDLED__: boolean;
 let paddle:
   import("../../../../packages/vision/paddle").PaddleEngine | undefined;
+function reportStage(message: any, stage: OcrStage | "preparing") {
+  if (message.diagnostics === true)
+    self.postMessage({
+      type: "LOCAL_WORKER_STAGE",
+      requestId: message.id,
+      stage,
+    });
+}
 async function recognition(
   input: RecognitionInput,
   message: any,
@@ -48,12 +56,19 @@ async function recognition(
       if (message.engine === "paddle") throw error; // Experiments must never masquerade as Paddle passes.
     }
   }
-  return engine.recognize(input, signal);
+  return engine.recognize(
+    input,
+    signal,
+    message.diagnostics === true
+      ? (stage) => reportStage(message, stage)
+      : undefined,
+  );
 }
 const jobs = new OcrQueue<any, unknown>(async (message, signal) => {
   if (message.compareRegion) return compareCaptureRegions(message, signal);
   if (message.prepareNavigation)
     return prepareNavigationCapture(message, signal);
+  reportStage(message, "preparing");
   const input = message.prepared
     ? recognitionInputSchema.parse(message.prepared)
     : await prepareRecognitionCapture(message, signal);
